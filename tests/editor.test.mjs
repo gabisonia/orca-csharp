@@ -22,6 +22,8 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   let implementationReply, targetsReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
+    'Copy/Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
+    'Single.cs': 'class Single { int Get() => Target.Value; }\r\n',
     'Target.cs': 'class Target { public static int Value; }\r\n',
   }
   const range = { start: { line: 0, character: 33 }, end: { line: 0, character: 38 } }
@@ -36,7 +38,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
             suggested: [...pending.keys()],
             files: Object.keys(files)
               .filter((path) => path.includes(input.query))
-              .map((path) => ({ path, matches: path === file })),
+              .map((path) => ({ path, matches: files[path] === files[file] })),
           }
         case 'targets':
           if (targetsReply) await targetsReply()
@@ -101,9 +103,8 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     await page.locator('.cm-content').waitFor()
     return page
   }
-  async function connect(page, file) {
+  async function connect(page) {
     await page.getByRole('button', { name: 'Connect this file' }).click()
-    await page.getByRole('button', { name: new RegExp('^' + file.replace('.', '\\.')) }).click()
     await page.waitForFunction(
       () =>
         document.querySelector('#crumbs').title.endsWith('Greetings.slnx') &&
@@ -126,18 +127,18 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     await editor.press(key)
     const matches = caller.locator('#items button')
     await matches.first().waitFor()
-    assert.deepEqual(await matches.allTextContents(), ['Caller.cs · matching text'])
+    assert.deepEqual(await matches.allTextContents(), ['Caller.cs · matching text', 'Copy/Caller.cs · matching text'])
     await caller.getByRole('textbox', { name: 'Filter by workspace path' }).fill('Target')
     await caller.getByRole('button', { name: 'Target.cs' }).waitFor()
     await caller.getByRole('button', { name: 'Close', exact: true }).click()
     assert.equal(positions.length, 0)
     await editor.press(key)
     targetsReply = () => { throw Error('Project evaluation failed') }
-    await caller.getByRole('button', { name: 'Caller.cs · matching text' }).click()
+    await caller.getByRole('button', { name: 'Caller.cs · matching text', exact: true }).click()
     await caller.locator('#picker-message').filter({ hasText: 'Project evaluation failed' }).waitFor()
     let finishLookup
     targetsReply = () => new Promise((resolve) => { finishLookup = resolve })
-    await caller.getByRole('button', { name: 'Caller.cs · matching text' }).click()
+    await caller.getByRole('button', { name: 'Caller.cs · matching text', exact: true }).click()
     await caller.locator('#picker-message').filter({ hasText: 'Finding the project' }).waitFor()
     assert.ok(await caller.getByRole('dialog').isVisible())
     // Orca may replay the same buffer or move the selection as focus changes.
@@ -168,14 +169,14 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   await caller.evaluate((text) => window.replace(text, false), files['Caller.cs'])
   await editor.press('F12')
   await caller.waitForFunction(() => !document.querySelector('#picker').open)
-  await t.test('new target confirms its path and selects the symbol', async () => {
+  await t.test('new target connects its unique path and selects the symbol', async () => {
     for (let i = 0; i < 100 && !pages.has('Target.cs'); i++)
       await new Promise((resolve) => setTimeout(resolve, 30))
     const target = pages.get('Target.cs')
     assert.ok(target)
     await target.locator('.cm-content').waitFor()
     await target.evaluate((source) => window.replace(source, true), files['Target.cs'])
-    await connect(target, 'Target.cs')
+    await connect(target)
     await target.waitForFunction(() => getSelection().toString() === 'Value')
     assert.equal(await target.locator('.cm-content').getAttribute('contenteditable'), 'false')
   })
@@ -217,6 +218,20 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
       assert.equal(await caller.locator('.peek').count(), 0)
     },
   )
+  await t.test('one matching source and one implementation jump directly when preparation misses', async () => {
+    const source = await tab('Single.cs')
+    await source.evaluate(character => {
+      window.events.reveal({ range: { start: { line: 0, character }, end: { line: 0, character: character + 5 } } })
+      window.confirmations = new MutationObserver(records => { window.prompted ||= records.length > 0 })
+      window.confirmations.observe(document.querySelector('#picker'), { attributes: true, attributeFilter: ['open'] })
+    }, files['Single.cs'].indexOf('Value'))
+    await target.locator('.cm-content').press('Home')
+    implementationReply = () => [{ path: 'Target.cs', range }]
+    await source.locator('.cm-content').press(process.platform === 'darwin' ? 'Meta+F12' : 'Control+F12')
+    await target.waitForFunction(() => getSelection().toString() === 'Value')
+    assert.equal(await source.evaluate(() => Boolean(window.prompted)), false)
+    assert.equal(await source.locator('.peek').count(), 0)
+  })
   await editor.press('Shift+F12')
   await caller.getByRole('status').filter({ hasText: 'Request timed out' }).waitFor()
   assert.equal(await caller.locator('#recover').isVisible(), false)

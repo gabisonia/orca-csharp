@@ -274,7 +274,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     let choice = choices.get(id)
     if (!choice || input.reset) {
       const ws = await workspace()
-      choice = { ws, index: await indexFor(ws).read() }
+      // The unfiltered connection lookup can establish identity without confirmation.
+      // Refresh the inventory so recently created duplicates participate in that decision.
+      const cache = indexFor(ws)
+      const hint = input.reset && input.hash && !input.query ? input : null
+      choice = {
+        ws, hint, generation: cache.generation, membership: cache.membership,
+        preferred: explorers.get(ws.id)?.solution, index: await cache.read(Boolean(hint)),
+      }
       choices.set(id, choice)
     }
     const { ws, index } = choice
@@ -283,6 +290,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       .reverse()
       .map(([, j]) => j.path)
     const files = await candidates(ws.root, index, input, suggested)
+    if (choice.hint && input.reset && !input.query) {
+      const matches = files.filter(row => row.matches)
+      if (matches.length === 1) choice.unique = matches[0].path
+    }
     return { workspace: ws.name, files, suggested }
   })
   register('openCandidate', async ({ path: rel }, id) => {
@@ -303,9 +314,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     choice.owner = owner
     return owner ? [owner.target] : []
   })
-  register('autoBind', async ({ hash }, id, signal) => {
-    const choice = previews.get(id)
-    if (!choice || choice.hint.hash !== hash) return null
+  register('autoBind', ({ hash }, id, signal) => verifiedBind(id, previews, hash, signal))
+  async function verifiedBind(id, pending, hash, signal) {
+    const choice = pending.get(id)
+    if (!choice?.owner || choice.hint?.hash !== hash) return null
     const ws = await workspace()
     if (ws.id !== choice.ws.id || ws.root !== choice.ws.root) return null
     const cache = indexFor(ws)
@@ -320,10 +332,18 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       }
       if (cache.generation !== generation) return { retry: true }
     }
-    if (previews.get(id) !== choice || signal?.aborted) return null
+    if (pending.get(id) !== choice || signal?.aborted) return null
     return bind(id, choice.owner.target, choice)
+  }
+  register('bind', async ({ target, hash }, id, signal) => {
+    const choice = choices.get(id)
+    if (!hash) return bind(id, target, choice)
+    if (choice?.unique && path.resolve(choice.ws.root, choice.unique) === choice.file) {
+      const result = await verifiedBind(id, choices, hash, signal)
+      if (result?.target) return result
+    }
+    throw Error('The workspace changed. Try navigation again.')
   })
-  register('bind', ({ target }, id) => bind(id, target, choices.get(id)))
   async function bind(id, target, choice) {
     if (!choice?.owner || choice.owner.target !== target) throw Error('Refresh the current file connection.')
     const { ws, file } = choice

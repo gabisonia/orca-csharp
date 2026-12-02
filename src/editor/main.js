@@ -374,7 +374,8 @@ async function connect(afterBind, command) {
       return
     }
   }
-  const list = (query, reset) => call('files', { ...diskHint, query, reset })
+  const hint = diskHint
+  const list = (query, reset) => call('files', { ...hint, query, reset })
   status('Finding this file in the workspace…')
   const result = await list('', true)
   const knownSource = result.files.some((file) => file.matches)
@@ -392,57 +393,68 @@ async function connect(afterBind, command) {
     })
   }
   status('')
+  async function choose(file, step) {
+    if (file.open) {
+      status('Opening ' + file.path + '…')
+      await call('openCandidate', { path: file.path })
+      step?.finish()
+      status('')
+      return
+    }
+    if (/\.csx$/i.test(file.path)) {
+      await detach()
+      if (!afterBind) step?.finish()
+      status('C# script · standalone editing')
+      return
+    }
+    status('Finding the project for ' + file.path.split(/[\\/]/).pop() + '…')
+    const choices = await call('targets', { path: file.path }, { signal: step?.signal })
+    if (step && !step.active()) return
+    if (!choices.length) {
+      if (!afterBind) step?.finish()
+      status('No C# project contains ' + file.path)
+      return
+    }
+    const target = choices[0]
+    status('Loading ' + target)
+    if (syncing) await syncing.catch(() => {})
+    if (step && !step.active()) return
+    if (!step && diskHint.hash !== hint.hash) {
+      status('The source changed. Select the symbol again.')
+      return
+    }
+    const response = await call('bind', step ? { target } : { target, hash: hint.hash })
+    if (!(await attach(response, file.path, response.target || target))) return
+    if (step && !step.active()) {
+      diagnostics(0)
+      return
+    }
+    status('')
+    if (afterBind) {
+      if (step) {
+        $('items').replaceChildren()
+        $('query').hidden = true
+      }
+      try {
+        await afterBind(step)
+      } finally {
+        diagnostics(0)
+      }
+    } else {
+      step?.finish()
+      reveal(response.range)
+      view.focus()
+      diagnostics(0)
+    }
+  }
+  const matches = result.files.filter(file => file.matches)
+  if (!bound && matches.length === 1 && /\.cs$/i.test(matches[0].path)) {
+    return choose(matches[0])
+  }
   picker(
     'Confirm the current file · ' + (command || result.workspace),
     rows(result),
-    async (file, step) => {
-      if (file.open) {
-        status('Opening ' + file.path + '…')
-        await call('openCandidate', { path: file.path })
-        step.finish()
-        status('')
-        return
-      }
-      if (/\.csx$/i.test(file.path)) {
-        await detach()
-        if (!afterBind) step.finish()
-        status('C# script · standalone editing')
-        return
-      }
-      status('Finding the project for ' + file.path.split(/[\\/]/).pop() + '…')
-      const choices = await call('targets', { path: file.path }, { signal: step.signal })
-      if (!step.active()) return
-      if (!choices.length) {
-        if (!afterBind) step.finish()
-        status('No C# project contains ' + file.path)
-        return
-      }
-      const target = choices[0]
-      status('Loading ' + target)
-      if (syncing) await syncing.catch(() => {})
-      if (!step.active()) return
-      const response = await call('bind', { target })
-      if (!(await attach(response, file.path, target))) return
-      if (!step.active()) {
-        diagnostics(0)
-        return
-      }
-      status('')
-      if (afterBind) {
-        $('items').replaceChildren()
-        $('query').hidden = true
-        try {
-          await afterBind(step)
-        } finally {
-          diagnostics(0)
-        }
-      } else {
-        step.finish()
-        reveal(response.range)
-        view.focus()
-        diagnostics(0)
-      }
-    },
+    choose,
     async (q) => rows(await list(q, false), q),
   )
 }
@@ -484,7 +496,7 @@ async function navigate(method, label, peek = false) {
   if (!bound) {
     return connect((step) => {
       if (!state.doc.eq(view.state.doc)) {
-        status('The source changed. Close this dialog and select the symbol again.')
+        status('The source changed. Select the symbol again.')
         return
       }
       return findLocations(method, label, position, step, peek)
