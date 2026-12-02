@@ -203,20 +203,26 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (!choice?.index.files.includes(rel)) throw Error('Refresh the workspace file list.')
     await openFile(choice.ws, rel, null)
   })
-  register('targets', async ({ path: rel }, id) => {
+  register('targets', async ({ path: rel }, id, signal) => {
     const choice = choices.get(id)
     if (!choice) throw Error('Refresh the workspace file list.')
+    const lookup = (choice.lookup = Symbol())
+    choice.targets = null
     const file = await resolveFile(choice.ws.root, rel, /\.cs$/i)
-    choice.file = file
     const jump = jumps.get(key(choice.ws.id, file))
-    choice.targets = await projectTargets(
-      choice.ws.root,
-      choice.index,
-      path.relative(choice.ws.root, file),
-      jump?.expires > Date.now() ? jump.project : null,
-    )
-    if (jump?.expires > Date.now() && choice.targets.has(jump.target)) return [jump.target]
-    return [...choice.targets.keys()]
+    const hint = jump?.expires > Date.now() ? jump : null
+    const targets = await projectTargets(choice.ws.root, choice.index, path.relative(choice.ws.root, file), {
+      toolDir: serverDir,
+      project: hint?.project,
+      target: hint?.target,
+      signal,
+    })
+    if (signal?.aborted || choices.get(id) !== choice || lookup !== choice.lookup)
+      throw Error('Project lookup cancelled.')
+    choice.file = file
+    choice.targets = targets
+    if (targets.has(hint?.target)) return [hint.target]
+    return [...targets.keys()]
   })
   register('bind', async ({ target }, id) => {
     const choice = choices.get(id)

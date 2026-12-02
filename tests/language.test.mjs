@@ -70,11 +70,25 @@ test('solution membership, logical links and exclusions come from evaluated proj
   )
   assert.deepEqual(items[1].path, 'Shared.cs')
   assert.deepEqual(
-    [...(await projectTargets(root, index, 'Shared.cs'))],
+    [...(await projectTargets(root, index, 'Shared.cs', { toolDir: server }))],
     [['Greetings.slnx', { project: 'App/App.csproj', display: 'Logical/Shared.cs' }]],
   )
-  assert.equal((await projectTargets(root, index, 'App/Omitted.cs')).size, 0)
-  assert.equal((await projectTargets(root, index, 'Core/IGreeting.cs')).size, 2)
+  assert.equal((await projectTargets(root, index, 'App/Omitted.cs', { toolDir: server })).size, 0)
+  assert.equal((await projectTargets(root, index, 'Core/IGreeting.cs', { toolDir: server })).size, 2)
+  // The other solution gains a linked source through an imported, framework-specific item.
+  await symlink(path.join(root, 'Shared.cs'), path.join(root, 'Alias.cs'))
+  await writeFile(path.join(root, 'Core/Links.props'), `<Project>
+    <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+      <Compile Include="../Alias.cs" Link="External/Shared.cs" />
+    </ItemGroup>
+  </Project>`)
+  await writeFile(path.join(root, 'Core/Core.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup><TargetFrameworks>net9.0;net10.0</TargetFrameworks></PropertyGroup>
+    <Import Project="Links.props" />
+  </Project>`)
+  const linked = await projectTargets(root, index, 'Shared.cs', { toolDir: server })
+  assert.equal(linked.size, 2)
+  assert.deepEqual(linked.get('CoreOnly.slnx'), { project: 'Core/Core.csproj', display: 'External/Shared.cs' })
   await run(dotnet(), ['new', 'sln', '--format', 'sln', '--name', 'Legacy'], { cwd: root })
   await run(dotnet(), ['sln', 'Legacy.sln', 'add', 'Core/Core.csproj'], { cwd: root })
   assert.deepEqual(await solutionProjects(root, await indexWorkspace(root), 'Legacy.sln'), [

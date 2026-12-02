@@ -17,7 +17,13 @@ const status = (message) => {
   $('status').title = $('status').textContent = message
   if ($('picker').open) $('picker-message').textContent = message
 }
-const showError = (error) => status(error.message || String(error))
+const showError = (error) => {
+  const message = error.message || String(error)
+  if (message.includes('dotnet tool restore')) {
+    $('recover').hidden = false
+    status($('picker').open ? message + ' Close this dialog and select Restore Roslyn.' : message)
+  } else status(message)
+}
 const run =
   (fn) =>
   (...args) =>
@@ -238,15 +244,18 @@ function picker(title, rows, choose, search) {
   const dlg = $('picker'),
     input = $('query')
   const generation = ++pickerVersion
+  const controller = new AbortController()
   ++searchVersion
   let busy = false
   const step = {
+    signal: controller.signal,
     active: () => dlg.open && pickerVersion === generation,
     finish() {
       if (step.active()) dlg.close()
     },
   }
   const dismiss = () => {
+    controller.abort()
     if (busy) {
       navigationRequest?.abort()
       status('')
@@ -357,7 +366,7 @@ async function connect(afterBind, command) {
         return
       }
       status('Finding the project for ' + file.path.split(/[\\/]/).pop() + '…')
-      const choices = await call('targets', { path: file.path })
+      const choices = await call('targets', { path: file.path }, { signal: step.signal })
       if (!step.active()) return
       if (!choices.length) {
         if (!afterBind) step.finish()
@@ -731,9 +740,13 @@ async function start() {
   }
   $('recover').onclick = run(async () => {
     await call('restore')
+    $('recover').hidden = true
+    if (!bound) {
+      status('Roslyn restored. Select a symbol to navigate.')
+      return
+    }
     sent = -1
     await sync()
-    $('recover').hidden = true
     $('connect').hidden = true
     status('')
     diagnostics(0)

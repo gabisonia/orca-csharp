@@ -1,4 +1,4 @@
-import { readdir, realpath, readFile, stat } from 'node:fs/promises'
+import { access, readdir, realpath, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileHint } from '../file-hint.mjs'
 import { execFile } from 'node:child_process'
@@ -123,27 +123,49 @@ export async function compileItems(root, project) {
   return [...items.values()].sort((a, b) => a.display.localeCompare(b.display))
 }
 
-export async function projectTargets(root, index, relative, hint) {
-  const membership = new Map()
-  for (const solution of index.solutions) {
-    for (const project of await solutionProjects(root, index, solution)) {
-      if (!membership.has(project)) membership.set(project, [])
-      membership.get(project).push(solution)
-    }
-  }
-  // Try the nearest project first. Once an evaluated Compile item proves a
-  // solution owns the file, its other projects cannot add another choice.
+export async function roslynHostArgs(toolDir, signal) {
+  const manifest = JSON.parse(await readFile(path.join(toolDir, 'dotnet-tools.json'), 'utf8'))
+  const { stdout } = await run(
+    dotnet(),
+    ['nuget', 'locals', 'global-packages', '--list', '--force-english-output'],
+    { cwd: toolDir, signal },
+  )
+  const cache = stdout.match(/^global-packages:\s*(.+)$/m)?.[1].trim()
+  if (!cache) throw Error('Could not locate the .NET global packages folder.')
+  const runtime = path.join(
+    cache,
+    'csharp-ls',
+    manifest.tools['csharp-ls'].version,
+    'tools',
+    'net10.0',
+    'any',
+    'CSharpLanguageServer',
+  )
+  await access(runtime + '.deps.json').catch(() => {
+    throw Error('Run dotnet tool restore to install csharp-ls.')
+  })
+  return [
+    'exec',
+    '--depsfile',
+    runtime + '.deps.json',
+    '--runtimeconfig',
+    runtime + '.runtimeconfig.json',
+    path.join(toolDir, 'Orca.Roslyn.dll'),
+  ]
+}
+
+export async function projectTargets(root, index, relative, { toolDir, project, target, signal }) {
   const proximity = (project) => {
     const dir = path.dirname(project)
     return inside(dir, relative) ? dir.length : -1
   }
-  const projects = hint ? [hint] : [...index.projects].sort((a, b) => proximity(b) - proximity(a))
-  const targets = new Map()
-  for (const project of projects) {
-    const missing = (membership.get(project) || [project]).filter((target) => !targets.has(target))
-    if (!missing.length) continue
-    const item = (await compileItems(root, project)).find((item) => item.path === relative)
-    if (item) for (const target of missing) targets.set(target, { project, display: item.display })
-  }
-  return targets
+  const projects = project ? [project] : [...index.projects].sort((a, b) => proximity(b) - proximity(a))
+  const host = await roslynHostArgs(toolDir, signal)
+  const lookup = run(dotnet(), [...host, '--project-targets'], { cwd: root, signal, windowsHide: true })
+  // execFile reports child startup and cancellation errors through the promise.
+  lookup.child.stdin.on('error', () => {})
+  const request = { file: relative, projects, solutions: index.solutions, preferred: target }
+  lookup.child.stdin.end(JSON.stringify(request))
+  const { stdout } = await lookup
+  return new Map(Object.entries(JSON.parse(stdout)))
 }

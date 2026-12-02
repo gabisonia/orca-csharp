@@ -1,5 +1,4 @@
 import path from 'node:path'
-import { readFile, access } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import {
@@ -8,7 +7,7 @@ import {
   StreamMessageWriter,
   CancellationTokenSource,
 } from 'vscode-jsonrpc/node'
-import { dotnet, run } from './workspace.mjs'
+import { dotnet, roslynHostArgs } from './workspace.mjs'
 
 export class Roslyn {
   constructor(options) {
@@ -25,26 +24,7 @@ export class Roslyn {
     this.ready.catch(() => {})
   }
   async start({ root, target, toolDir, log = () => {}, onExit = () => {}, refresh = () => {} }) {
-    const manifest = JSON.parse(await readFile(path.join(toolDir, 'dotnet-tools.json'), 'utf8'))
-    const { stdout } = await run(
-      dotnet(),
-      ['nuget', 'locals', 'global-packages', '--list', '--force-english-output'],
-      { cwd: toolDir },
-    )
-    const cache = stdout.match(/^global-packages:\s*(.+)$/m)?.[1].trim()
-    if (!cache) throw Error('Could not locate the .NET global packages folder.')
-    const runtime = path.join(
-      cache,
-      'csharp-ls',
-      manifest.tools['csharp-ls'].version,
-      'tools',
-      'net10.0',
-      'any',
-      'CSharpLanguageServer',
-    )
-    await access(runtime + '.deps.json').catch(() => {
-      throw Error('Run dotnet tool restore to install csharp-ls.')
-    })
+    const host = await roslynHostArgs(toolDir)
     if (this.closed) throw Error('Roslyn stopped.')
     const uri = pathToFileURL(root).href
     const folders = [{ uri, name: path.basename(root) }]
@@ -54,15 +34,7 @@ export class Roslyn {
       folders[0] = { uri: pathToFileURL(projectRoot).href, name: path.basename(projectRoot) }
     const child = spawn(
       dotnet(),
-      [
-        'exec',
-        '--depsfile',
-        runtime + '.deps.json',
-        '--runtimeconfig',
-        runtime + '.runtimeconfig.json',
-        path.join(toolDir, 'Orca.Roslyn.dll'),
-        ...solution,
-      ],
+      [...host, ...solution],
       {
         cwd: toolDir,
         stdio: 'pipe',

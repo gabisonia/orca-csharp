@@ -29,8 +29,7 @@ let implementation (actor: MailboxProcessor<ServerEvent>) (request: JsonRpcReque
         actor.Post(LeaveRequestContext(request.RequestOrdinal, update))
 }
 
-[<EntryPoint>]
-let main args =
+let startServer args =
     let solution = args |> Array.tryHead
     let config = { CSharpConfiguration.Default with solutionPathOverride = solution }
     Logging.setupLogging Microsoft.Extensions.Logging.LogLevel.Information
@@ -44,3 +43,15 @@ let main args =
         calls |> Map.add "textDocument/implementation" (implementation actor), notifications)
     transport.PostAndAsyncReply(AwaitShutdown) |> Async.RunSynchronously
     0
+
+[<EntryPoint>]
+let main args =
+    if args = [| "--project-targets" |] then
+        try
+            Microsoft.Build.Locator.MSBuildLocator.RegisterDefaults() |> ignore
+            ProjectTargets.run()
+            0
+        with ex ->
+            Console.Error.WriteLine(ex.Message)
+            1
+    else startServer args

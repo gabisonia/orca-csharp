@@ -23,7 +23,7 @@ Run the approval command printed by Orca to enable the plugin. The worker uses w
 
 1. Open a local workspace in Orca and select **Solution Explorer** in the right sidebar. A single solution opens automatically. Choose a solution from the picker when several exist. In a workspace without a solution, the projects appear at the root.
 2. Expand a project and open a C# file. The tree uses the project's evaluated compile items, including linked files inside the workspace. Use **Refresh** after adding files or editing a project.
-3. Select the **C#** view if Orca shows Source. Click **Connect this file** and confirm the workspace-relative path. Orca supplies the tab's text without its path, so check the suggestion when files have identical contents. Opening a file from a project carries its solution choice into the editor.
+3. Select the **C#** view if Orca shows Source. Click **Connect this file** and confirm the workspace-relative path. Orca supplies the tab's text without its path, so check the suggestion when files have identical contents. If several solutions contain the file, choose the one you want Roslyn to search. Opening a file from Solution Explorer carries that solution choice into the editor.
 
 Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. For cross-project features, restore the solution's NuGet dependencies. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
 
