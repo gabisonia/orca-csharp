@@ -92,17 +92,23 @@ export async function candidates(root, index, input, suggested = []) {
   return [...matching, ...others].slice(0, 100)
 }
 
-export async function solutionProjects(root, index, solution) {
-  const file = await resolveFile(root, solution, /\.slnx?$/i)
-  const { stdout } = await run(dotnet(), ['sln', file, 'list'], { cwd: root })
-  const members = new Set(
-    stdout
-      .split(/\r?\n/)
-      .map((line) =>
-        path.relative(root, path.resolve(path.dirname(file), line.trim().replaceAll('\\', '/'))),
-      ),
-  )
-  return index.projects.filter((project) => members.has(project))
+export async function solutionLayouts(root, index, solutions, serverDir) {
+  if (!solutions.length) return []
+  const reader = run(dotnet(), [path.join(serverDir, 'tree/SolutionTree.dll')], {
+    cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+  })
+  reader.child.stdin.on('error', () => {})
+  reader.child.stdin.end(JSON.stringify(solutions))
+  const { stdout } = await reader
+  const files = new Set(index.paths), projects = new Set(index.projects)
+  return JSON.parse(stdout).map(layout => {
+    if (layout.error) return layout
+    return {
+      solution: layout.solution,
+      projects: layout.projects.filter(project => projects.has(project.path)),
+      folders: layout.folders.map(folder => ({ path: folder.path, items: folder.items.filter(file => files.has(file)) })),
+    }
+  })
 }
 
 export async function compileItems(root, project) {

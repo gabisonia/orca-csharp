@@ -6,6 +6,7 @@ const workspaces = new Map()
 const icons = {
   solution: 'M2 4.5 5 2l4 4 4-4 1 1v10l-1 1-4-4-4 4-3-2.5 4-3.5z M10 8l2 2V6z',
   project: 'M1.5 3.5h13v9h-13z M2 6h12 M6 8l-1.5 1.5L6 11 M10 8l1.5 1.5L10 11',
+  item: 'M3 1.5h6l4 4v9H3z M9 2v4h4',
   folder: 'M1.5 4h5l1.5 2h6.5v7h-13z',
 }
 function iconFor(kind) {
@@ -48,7 +49,7 @@ function remember(change) {
 }
 function node(kind, label, parent, identity, data = {}) {
   const key = (parent?.key || '') + '/' + kind + ':' + encodeURIComponent(identity)
-  return { kind, label, parent, key, children: [], ...data }
+  return { kind, label, parent, key, children: [], solution: parent?.solution ?? null, ...data }
 }
 function sourceTree(project, items) {
   const folders = new Map()
@@ -72,20 +73,50 @@ function sourceTree(project, items) {
       (a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.label.localeCompare(b.label),
     )
 }
+function projectNode(path, parent) {
+  const project = node('project', basename(path).replace(/\.csproj$/i, ''), parent, path, { path })
+  if (files.get(path)?.items) sourceTree(project, files.get(path).items)
+  return project
+}
+function solutionTree(layout) {
+  const root = node('solution', basename(layout.solution), null, layout.solution, { solution: layout.solution, path: layout.solution })
+  if (layout.error) return root
+  const folders = new Map([['/', root]])
+  function folderAt(path) {
+    let parent = root, prefix = '/'
+    for (const name of (path || '').split('/').filter(Boolean)) {
+      prefix += name + '/'
+      if (!folders.has(prefix)) {
+        const folder = node('folder', name, parent, name)
+        folders.set(prefix, folder)
+        parent.children.push(folder)
+      }
+      parent = folders.get(prefix)
+    }
+    return parent
+  }
+  for (const entry of layout.folders) {
+    const folder = folderAt(entry.path)
+    for (const path of entry.items)
+      folder.children.push(node('item', basename(path), folder, path, { path }))
+  }
+  for (const project of layout.projects) {
+    const folder = folderAt(project.folder)
+    folder.children.push(projectNode(project.path, folder))
+  }
+  for (const folder of folders.values())
+    folder.children.sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.label.localeCompare(b.label))
+  return root
+}
 function render(focus = tree.contains(document.activeElement)) {
-  const root = model.solution && node('solution', basename(model.solution), null, model.solution)
-  const projects = model.projects.map((path) => {
-    const project = node('project', basename(path).replace(/\.csproj$/i, ''), root, path, { path })
-    if (files.get(path)?.items) sourceTree(project, files.get(path).items)
-    return project
-  })
-  if (root) root.children = projects
+  const roots = model.layouts.map(solutionTree)
+  for (const path of model.looseProjects) roots.push(projectNode(path, null))
   visible = []
   function add(row, level) {
     visible.push({ ...row, level })
     if (state.expanded.has(row.key)) row.children.forEach((child) => add(child, level + 1))
   }
-  ;(root ? [root] : projects).forEach((row) => add(row, 1))
+  roots.forEach((row) => add(row, 1))
   const selected = visible.find((row) => row.key === state.selected) || visible[0]
   tree.replaceChildren(
     ...visible.map((row) => {
@@ -95,7 +126,8 @@ function render(focus = tree.contains(document.activeElement)) {
       el.setAttribute('aria-selected', row === selected)
       el.setAttribute('aria-label', row.label)
       el.tabIndex = row === selected ? 0 : -1
-      if (row.kind !== 'file') el.setAttribute('aria-expanded', state.expanded.has(row.key))
+      const branch = row.kind === 'project' || row.children.length > 0
+      if (branch) el.setAttribute('aria-expanded', state.expanded.has(row.key))
       el.style.paddingLeft = 6 + (row.level - 1) * 13 + 'px'
       const arrow = document.createElement('span'),
         icon = iconFor(row.kind),
@@ -138,7 +170,7 @@ function render(focus = tree.contains(document.activeElement)) {
             else dest = visible.findIndex((r) => r.key === row.parent?.key)
             break
           case 'ArrowRight':
-            if (row.kind !== 'file' && !state.expanded.has(row.key)) activate(row)
+            if (branch && !state.expanded.has(row.key)) activate(row)
             else if (visible[index + 1]?.parent?.key === row.key) dest = index + 1
             break
           case 'Enter':
@@ -178,14 +210,17 @@ async function loadProject(project) {
 }
 async function activate(row) {
   const current = generation
-  if (row.kind === 'file') {
+  if (row.kind === 'file' || row.kind === 'item') {
     try {
-      await request('openSource', { workspaceId: model.workspaceId, project: row.project, path: row.path })
+      const input = { workspaceId: model.workspaceId, solution: row.solution, path: row.path }
+      if (row.kind === 'item') await request('openSolutionItem', input)
+      else await request('openSource', { ...input, project: row.project })
     } catch (error) {
       if (current === generation) message.textContent = error.message
     }
     return
   }
+  if (row.kind !== 'project' && !row.children.length) return
   if (state.expanded.has(row.key)) state.expanded.delete(row.key)
   else state.expanded.add(row.key)
   remember(state.expanded.has(row.key) ? { expanded: row.key } : { collapsed: row.key })
@@ -216,12 +251,13 @@ async function refresh(solution, workspaceId, force = false) {
     }
     state = workspaces.get(key)
     picker.replaceChildren(
-      new Option('All projects', ''),
+      new Option('All solutions and projects', ''),
       ...model.solutions.map((s) => new Option(s, s)),
     )
     picker.value = model.solution || ''
     picker.hidden = model.solutions.length <= 1
-    message.textContent = model.projects.length ? '' : 'No C# projects'
+    const errors = model.layouts.filter(layout => layout.error).map(layout => layout.solution + ' · ' + layout.error)
+    message.textContent = errors.join('\n') || (model.projects.length || model.layouts.length ? '' : 'No C# projects')
     render(false)
     await Promise.all(
       visible

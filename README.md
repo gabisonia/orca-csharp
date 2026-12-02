@@ -21,7 +21,7 @@ Run the approval command printed by Orca to enable the plugin. The worker uses w
 
 ## Open a project file
 
-1. Open a local workspace in Orca and select **Solution Explorer** in the right sidebar. A single solution opens automatically. When several solutions exist, the explorer shows all projects. You can filter the tree to a particular solution. In a workspace without a solution, the projects appear at the root.
+1. Open a local workspace in Orca and select **Solution Explorer** in the right sidebar. A single solution opens automatically. Expand a solution to browse the logical folders and solution items defined in its `.sln` or `.slnx` file. When the workspace contains several solutions, each has its own tree. You can also filter to one solution. Projects outside all those solutions appear at the root. In a workspace without a solution, the projects appear at the root.
 2. Expand a project and open a C# file. The tree uses the project's evaluated compile items, including linked files inside the workspace. Use **Refresh** after adding files or editing a project.
 3. Select the **C#** view if Orca shows Source. The editor connects automatically when the tab's contents match exactly one saved C# file. When the path is ambiguous, **Connect this file** lets you confirm it. The editor finds the nearest project that compiles the file and uses its smallest containing solution by C# project count. An applicable solution selected in the explorer takes precedence. Navigation carries that context into the destination tab.
 

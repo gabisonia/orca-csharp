@@ -10,7 +10,7 @@ import {
   run,
   compileItems,
   findProjectTarget,
-  solutionProjects,
+  solutionLayouts,
 } from './workspace.mjs'
 import { workspaceIndex, searchFiles } from './search.mjs'
 import { Roslyn } from './roslyn.mjs'
@@ -147,9 +147,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       : index.solutions.length === 1
         ? index.solutions[0]
         : null
-    snapshot.projects = snapshot.solution
-      ? await solutionProjects(ws.root, index, snapshot.solution)
-      : index.projects
+    const layouts = await solutionLayouts(ws.root, index, snapshot.solution ? [snapshot.solution] : index.solutions, serverDir)
+    snapshot.layouts = new Map(layouts.map(layout => [layout.solution, layout]))
+    const members = new Set(layouts.flatMap(layout => (layout.projects || []).map(project => project.path)))
+    snapshot.projects = snapshot.solution ? index.projects.filter(project => members.has(project)) : index.projects
     const tree = treeStates.get(key(ws.id, snapshot.solution))
     return {
       tree: tree ? { selected: tree.selected, expanded: [...tree.expanded] } : null,
@@ -157,6 +158,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       solutions: index.solutions,
       solution: snapshot.solution,
       projects: snapshot.projects,
+      layouts,
+      looseProjects: snapshot.solution ? [] : index.projects.filter(project => !members.has(project)),
     }
   })
   register('treeState', ({ workspaceId, solution, selected, expanded, collapsed }) => {
@@ -191,10 +194,22 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   register('openSource', async (input) => {
     const { snapshot, items } = await explorerProject(input)
     if (!items.some((item) => item.path === input.path)) throw Error('Refresh this project.')
+    const target = input.solution || snapshot.solution
+    if (target && !snapshot.layouts.get(target)?.projects?.some(project => project.path === input.project))
+      throw Error('Refresh this solution.')
     await openFile(snapshot.ws, input.path, null, {
       project: input.project,
-      target: snapshot.solution,
+      target,
     })
+  })
+  register('openSolutionItem', async ({ workspaceId, solution, path: file }) => {
+    const ws = await workspace()
+    const layout = explorers.get(ws.id)?.layouts?.get(solution)
+    if (ws.id !== workspaceId || !layout?.folders?.some(folder => folder.items.includes(file)))
+      throw Error('Refresh this solution.')
+    if (/\.csx?$/i.test(file)) return openFile(ws, file, null, { target: solution })
+    await resolveFile(ws.root, file, /./)
+    await orca.host.call('editor.open', { workspaceId: ws.id, path: file })
   })
   async function ownerFor(ws, index, file, signal) {
     const jump = jumps.get(key(ws.id, file))

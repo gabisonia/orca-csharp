@@ -34,6 +34,11 @@ await run(dotnet(), [
   'Release',
   '-p:CSharpLsVersion=' + manifest.tools['csharp-ls'].version,
 ])
+await run(dotnet(), [
+  'publish', 'server/SolutionTree/SolutionTree.csproj', '-c', 'Release',
+  '-p:DebugType=None', '-o', path.join(out, 'server/tree'),
+])
+await cp('server/SolutionTree/LICENSE.txt', path.join(out, 'server/tree/SolutionPersistence-LICENSE.txt'))
 await cp('server/bin/Release/net10.0/Orca.Roslyn.dll', path.join(out, 'server/Orca.Roslyn.dll'))
 for (const name of [
   'orca-plugin.json',
@@ -71,7 +76,10 @@ const packages = new Set(
     .map((file) => file.match(/^((?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+)/)?.[1])
     .filter(Boolean),
 )
-const notices = [await readFile('server/CSHARP-LS-LICENSE.txt', 'utf8')]
+const notices = [
+  await readFile('server/CSHARP-LS-LICENSE.txt', 'utf8'),
+  'Microsoft.VisualStudio.SolutionPersistence · see server/tree/SolutionPersistence-LICENSE.txt and server/tree/SolutionPersistence-NOTICE.txt',
+]
 for (const pkg of [...packages].sort()) {
   const license = (await readdir(pkg)).find((f) => /^licen[cs]e(\.|$)/i.test(f))
   if (!license) throw Error('Missing license for ' + pkg)

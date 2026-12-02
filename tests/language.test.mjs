@@ -13,7 +13,7 @@ import {
   dotnet,
   run,
   findProjectTarget,
-  solutionProjects,
+  solutionLayouts,
   compileItems,
 } from '../src/worker/workspace.mjs'
 
@@ -62,7 +62,9 @@ test('solution membership, logical links and exclusions come from evaluated proj
     ),
   )
   const index = await indexWorkspace(root)
-  assert.deepEqual(await solutionProjects(root, index, 'CoreOnly.slnx'), ['Core/Core.csproj'])
+  const [coreOnly, greetings] = await solutionLayouts(root, index, ['CoreOnly.slnx', 'Greetings.slnx'], server)
+  assert.deepEqual(coreOnly.projects, [{ path: 'Core/Core.csproj', folder: null }])
+  assert.deepEqual(greetings.projects.find(row => row.path === 'Core/Core.csproj').folder, '/Libraries/Contracts/')
   const items = await compileItems(root, 'App/App.csproj')
   assert.deepEqual(
     items.map((i) => i.display),
@@ -93,10 +95,10 @@ test('solution membership, logical links and exclusions come from evaluated proj
   const standalone = await findProjectTarget(root, { ...index, solutions: [] }, 'Core/IGreeting.cs', { toolDir: server })
   assert.equal(standalone.target, 'Core/Core.csproj')
   await run(dotnet(), ['new', 'sln', '--format', 'sln', '--name', 'Legacy'], { cwd: root })
-  await run(dotnet(), ['sln', 'Legacy.sln', 'add', 'Core/Core.csproj'], { cwd: root })
-  assert.deepEqual(await solutionProjects(root, await indexWorkspace(root), 'Legacy.sln'), [
-    'Core/Core.csproj',
-  ])
+  await run(dotnet(), ['sln', 'Legacy.sln', 'add', 'Core/Core.csproj', '--solution-folder', 'Libraries/Contracts'], { cwd: root })
+  const [legacy] = await solutionLayouts(root, await indexWorkspace(root), ['Legacy.sln'], server)
+  assert.deepEqual(legacy.projects, [{ path: 'Core/Core.csproj', folder: '/Libraries/Contracts/' }])
+  assert.deepEqual(legacy.folders, greetings.folders)
 })
 test('connecting tabs out of order keeps their file and selected solution', async (t) => {
   const root = await temporary(t)

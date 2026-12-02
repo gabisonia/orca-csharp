@@ -225,6 +225,9 @@ test(
     await panel.getByRole('button', { name: 'Refresh Solution Explorer' }).click()
     await item('Caller.cs').waitFor()
     assert.equal(await item('Caller.cs').getAttribute('aria-selected'), 'true')
+    await item('Libraries').press('ArrowRight')
+    await item('Contracts').press('ArrowRight')
+    assert.equal(await item('Core').getAttribute('aria-level'), '4')
     await item('Core').click()
     await item('Models').press('ArrowRight')
     await item('Shared.cs').waitFor()
@@ -349,9 +352,10 @@ test(
     await item('App').waitFor()
     assert.equal(await item('Greetings.slnx').count(), 0)
     workspaceId = 'greetings'
+    await writeFile(path.join(root, 'notes.md'), 'Build notes')
     await writeFile(
       path.join(root, 'CoreOnly.slnx'),
-      '<Solution><Project Path="Core/Core.csproj"/></Solution>',
+      '<Solution><Folder Name="/Build notes/"><File Path="notes.md"/></Folder><Folder Name="/Empty/"/><Project Path="Core/Core.csproj"/></Solution>',
     )
     await panel.evaluate(() => window.events['workspace.changed']({ context: { workspaceId: 'greetings' } }))
     await item('Caller.cs').waitFor()
@@ -362,8 +366,14 @@ test(
     await item('CoreOnly.slnx').waitFor()
     assert.equal(await item('App').count(), 0)
     await panel.getByRole('combobox').selectOption('')
+    await item('Greetings.slnx').waitFor()
+    await item('CoreOnly.slnx').press('ArrowRight')
+    await item('Empty').waitFor()
+    await item('Build notes').click()
+    await item('notes.md').press('Enter')
+    await page.frameLocator('iframe[name="notes.md"]').locator('.cm-content').waitFor()
+    await item('Greetings.slnx').press('ArrowRight')
     await item('App').waitFor()
-    assert.equal(await item('CoreOnly.slnx').count(), 0)
     await showTab('Script.csx')
     const script = page.frameLocator('iframe[name="Script.csx"]')
     await script.getByText('Connect this file', { exact: true }).click()
