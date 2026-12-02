@@ -1,3 +1,4 @@
+import { quickOpen } from '../src/quick-open.js'
 const tree = document.querySelector('#tree')
 const picker = document.querySelector('#solution')
 const message = document.querySelector('#message')
@@ -32,8 +33,8 @@ let generation = 0,
   files,
   visible = []
 
-async function request(name, input) {
-  const reply = await orca.plugin.request(name, input, { timeoutMs: 120000 })
+async function request(name, input, options) {
+  const reply = await orca.plugin.request(name, input, { timeoutMs: 120000, ...options })
   if (reply.error) throw Error(reply.error)
   return reply.value
 }
@@ -193,12 +194,13 @@ async function activate(row) {
     visible.filter((r) => r.kind === 'project' && state.expanded.has(r.key)).map((r) => loadProject(r.path)),
   )
 }
-async function refresh(solution, workspaceId) {
+async function refresh(solution, workspaceId, force = false) {
   const current = ++generation
   const focused = tree.contains(document.activeElement)
   message.textContent = 'Loading…'
   try {
-    const next = await request('solutions', solution !== undefined ? { solution, workspaceId } : {})
+    const input = solution === undefined ? { refresh: force } : { solution, workspaceId }
+    const next = await request('solutions', input)
     if (current !== generation) return
     model = next
     files = new Map()
@@ -234,7 +236,8 @@ async function refresh(solution, workspaceId) {
     message.textContent = error.message
   }
 }
+document.querySelector('#quick').onclick = () => quickOpen(request)
 picker.onchange = () => refresh(picker.value, model.workspaceId)
-document.querySelector('#refresh').onclick = () => refresh()
-orca.on('workspace.changed', () => refresh())
+document.querySelector('#refresh').onclick = () => refresh(undefined, undefined, true)
+orca.on('workspace.changed', () => refresh(undefined, undefined, true))
 refresh()

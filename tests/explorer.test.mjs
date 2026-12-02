@@ -94,9 +94,10 @@ test(
       server,
     )
     t.after(stop)
-    await page.exposeBinding('request', ({ frame }, name, data) =>
-      handlers.get(name)(data, { panel: { id: frame.name() }, signal: AbortSignal.timeout(60000) }),
-    )
+    await page.exposeBinding('request', ({ frame }, name, data) => {
+      assert.deepEqual(data, JSON.parse(JSON.stringify(data)), 'Orca requires JSON-safe request inputs')
+      return handlers.get(name)(data, { panel: { id: frame.name() }, signal: AbortSignal.timeout(60000) })
+    })
     await page.addInitScript(
       ({ texts, typography }) => {
         window.events = {}
@@ -146,14 +147,11 @@ test(
     const item = (name) => panel.getByRole('treeitem', { name, exact: true })
     async function bind(file) {
       const frame = page.frameLocator('iframe[name="' + file + '"]')
-      await frame.getByRole('button', { name: 'Connect this file', exact: true }).click()
-      assert.ok((await frame.locator('#items button').first().textContent()).startsWith(file))
-      await frame.locator('#items button').first().click()
       await frame.locator('#crumbs span').last().waitFor()
       await frame.locator('#status:empty').waitFor({ state: 'attached' })
       return page.frame({ name: file })
     }
-    async function caret(frame, token, delta = 0) {
+    async function caret(frame, token, delta = 0, modifiers = []) {
       const pos = await frame.locator('.cm-content').evaluate(
         (el, { token, delta }) => {
           const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
@@ -171,7 +169,7 @@ test(
         },
         { token, delta },
       )
-      await frame.locator('.cm-content').click({ position: pos })
+      await frame.locator('.cm-content').click({ position: pos, modifiers })
     }
     async function captures(name, frame, selector) {
       if (!process.env.CSHARP_CAPTURE) return
@@ -184,7 +182,7 @@ test(
             await f.evaluate((mode) => {
               document.documentElement.className = mode
             }, mode)
-          await frame.locator(selector).waitFor()
+          await frame.locator(selector).first().waitFor()
           await page.screenshot({ path: path.join(dir, name + '-' + mode + '-' + width + '.png') })
         }
       }
@@ -197,15 +195,28 @@ test(
     await item('App').press('ArrowRight')
     await item('Caller.cs').press('Enter')
     const callerFrame = page.frameLocator('iframe[name="App/Caller.cs"]')
-    await callerFrame.getByRole('button', { name: 'Connect this file', exact: true }).click()
-    await callerFrame.getByRole('textbox', { name: 'Filter by workspace path' }).fill('Core/IGreeting.cs')
-    await callerFrame.getByRole('button', { name: 'Core/IGreeting.cs · open file' }).click()
-    await page.frameLocator('iframe[name="Core/IGreeting.cs"]').locator('.cm-content').waitFor()
+    await bind('App/Caller.cs')
+    await callerFrame.getByRole('button', { name: 'Quick Open', exact: true }).click()
+    const search = callerFrame.getByRole('combobox', { name: 'Search files or symbols' })
+    await search.fill('IGreeting')
+    await callerFrame.getByRole('option', { name: /IGreeting.cs/ }).waitFor()
+    await search.press('Enter')
+    await bind('Core/IGreeting.cs')
     await showTab('App/Caller.cs')
-    assert.ok(await callerFrame.getByRole('button', { name: 'Connect this file', exact: true }).isVisible())
+    await panel.getByRole('button', { name: 'Quick Open', exact: true }).click()
+    const panelSearch = panel.getByRole('combobox', { name: 'Search files or symbols' })
+    await panelSearch.fill('#Greet')
+    await panel.getByRole('option', { name: /Greet.*Core/ }).first().waitFor()
+    await panelSearch.press('Enter')
+    await bind('Core/Greetings.cs')
+    await page.frame({ name: 'Core/Greetings.cs' }).waitForFunction(() => getSelection().toString() === 'Greet')
+    await showTab('App/Caller.cs')
+    await callerFrame.getByRole('button', { name: 'Quick Open', exact: true }).click()
+    await search.fill('#Greet')
+    await captures('quick-open', page.frame({ name: 'App/Caller.cs' }), '#quick-results [role=option]')
+    await search.press('Escape')
     await caret(callerFrame, 'Greet', 2)
     await callerFrame.locator('.cm-content').press(process.platform === 'darwin' ? 'Meta+F12' : 'Control+F12')
-    await callerFrame.getByRole('button', { name: 'App/Caller.cs · matching text' }).click()
     const caller = page.frame({ name: 'App/Caller.cs' })
     await caller.getByRole('option').first().waitFor()
     assert.equal(await caller.getByRole('option').count(), 2)
@@ -253,21 +264,27 @@ test(
     await options.first().waitFor()
     assert.equal(await options.count(), 2)
     await options.first().press('ArrowDown')
-    assert.equal(await caller.locator('.peek mark').textContent(), 'Greet')
-    const expectedLine = await caller.locator('.peek button[aria-selected="true"]').textContent()
+    await caller.locator('.peek mark').filter({ hasText: 'Greet' }).waitFor()
+    const expectedLine = await caller.locator('.peek button[aria-selected="true"] small').textContent()
     await captures('peek', caller, '.peek mark')
     await options.nth(1).click()
     const implementation = await bind('Core/Greetings.cs')
     await implementation.waitForFunction(() => getSelection().toString() === 'Greet')
-    assert.ok(
-      expectedLine.includes(
-        await implementation.evaluate(() =>
-          getSelection().anchorNode.parentElement.closest('.cm-line').textContent.trim(),
-        ),
-      ),
-    )
+    assert.equal(expectedLine, await implementation.evaluate(() => {
+      const selection = getSelection()
+      const line = selection.anchorNode.parentElement.closest('.cm-line')
+      const lines = [...document.querySelectorAll('.cm-content > .cm-line')]
+      return (lines.indexOf(line) + 1) + ':' + (line.textContent.indexOf('Greet(') + 1)
+    }))
     await showTab('App/Caller.cs')
+    await caller.locator('.cm-content').press('Alt+F12')
+    await caller.getByRole('listbox', { name: 'Peek Definition' }).waitFor()
+    await caller.getByRole('option').first().press('Escape')
     await caller.locator('.cm-content').press('F12')
+    await contract.waitForFunction(() => getSelection().toString() === 'Greet')
+    await showTab('App/Caller.cs')
+    await contract.locator('.cm-content').press('Home')
+    await caret(caller, 'Greet', 2, [process.platform === 'darwin' ? 'Meta' : 'Control'])
     await contract.waitForFunction(() => getSelection().toString() === 'Greet')
     await showTab('App/Caller.cs')
     await caller.locator('.cm-content').press('Shift+F12')

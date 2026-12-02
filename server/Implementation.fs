@@ -96,8 +96,14 @@ let handle (context: RequestContext) (p: ImplementationParams) = async {
                 | _ -> symbol
             let! symbols = find solution target ct
             let! locations, updates = workspaceFolderSymbolsLocations context.Config project symbols wf
-            return locations |> List.collect snd |> List.distinct |> List.toArray,
-                   LspWorkspaceUpdate.Empty.WithFolderUpdates(wf.Uri, updates)
+            let rows =
+                locations
+                |> Seq.collect (fun (symbol, matches) ->
+                    let name = symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)
+                    matches |> Seq.map (fun loc -> {| Uri = loc.Uri; Range = loc.Range; Label = name |}))
+                |> Seq.distinctBy (fun row -> row.Uri, row.Range)
+                |> Seq.toArray
+            return rows, LspWorkspaceUpdate.Empty.WithFolderUpdates(wf.Uri, updates)
         | None -> return [||], LspWorkspaceUpdate.Empty
     | _ -> return [||], LspWorkspaceUpdate.Empty
 }

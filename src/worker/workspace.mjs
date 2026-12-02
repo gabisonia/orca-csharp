@@ -40,7 +40,8 @@ export async function resolveFile(root, relative, extension) {
 }
 
 export async function indexWorkspace(root, includeSources = true) {
-  const files = [],
+  const paths = [],
+    files = [],
     projects = [],
     solutions = []
   async function visit(dir) {
@@ -49,6 +50,7 @@ export async function indexWorkspace(root, includeSources = true) {
       if (entry.isDirectory() && !ignored.has(entry.name)) await visit(file)
       else if (entry.isFile()) {
         const rel = path.relative(root, file)
+        if (includeSources) paths.push(rel)
         if (includeSources && /\.csx?$/i.test(file)) files.push(rel)
         else if (/\.csproj$/i.test(file)) projects.push(rel)
         else if (/\.slnx?$/i.test(file)) solutions.push(rel)
@@ -56,7 +58,7 @@ export async function indexWorkspace(root, includeSources = true) {
     }
   }
   await visit(root)
-  return { files: files.sort(), projects: projects.sort(), solutions: solutions.sort() }
+  return { paths: paths.sort(), files: files.sort(), projects: projects.sort(), solutions: solutions.sort() }
 }
 
 export async function candidates(root, index, input, suggested = []) {
@@ -65,10 +67,16 @@ export async function candidates(root, index, input, suggested = []) {
   if (!input.hash) return paths.slice(0, 100).map((path) => ({ path, matches: false }))
 
   async function check(rel) {
-    const size = (await stat(path.join(root, rel)).catch(() => null))?.size
+    index.sizes ??= new Map()
+    if (!index.sizes.has(rel))
+      index.sizes.set(rel, stat(path.join(root, rel)).then((info) => info.size, () => null))
+    const size = await index.sizes.get(rel)
     if (size >= input.bytes && size <= input.bytes + input.lines + 3) {
       const file = await resolveFile(root, rel, /\.csx?$/i).catch(() => null)
-      if (file) return { path: rel, matches: fileHint(await readFile(file, 'utf8')).hash === input.hash }
+      if (file) {
+        const text = await readFile(file, 'utf8').catch(() => undefined)
+        if (text !== undefined) return { path: rel, matches: fileHint(text).hash === input.hash }
+      }
     }
     return { path: rel, matches: false }
   }

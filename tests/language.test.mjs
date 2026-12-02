@@ -240,6 +240,7 @@ test(
     const hint = fileHint(diskText)
     await writeFile(path.join(root, 'Duplicate.cs'), diskText)
     assert.equal(await call('caller', 'prepare', hint), null)
+    assert.equal(await call('caller', 'autoBind', { hash: hint.hash }), null)
     assert.equal(runningServer, undefined)
     await rm(path.join(root, 'Duplicate.cs'))
     assert.equal(await call('caller', 'prepare', hint), true)
@@ -248,7 +249,8 @@ test(
     const previewCaller = { panel: { id: 'caller' }, signal: AbortSignal.abort() }
     assert.deepEqual(await handlers.get('lease')({}, previewCaller), { value: true })
     assert.match((await handlers.get('sync')({}, previewCaller)).error, /Reconnect/)
-    await bind('caller', 'App/Caller.cs')
+    assert.equal((await call('caller', 'autoBind', { hash: hint.hash })).path, 'App/Caller.cs')
+    await sync('caller', diskText)
     assert.equal(runningServer, preparedServer)
     const original = texts.caller
     const position = { line: 4, character: original.split('\n')[4].indexOf('Greet("') + 2 }
@@ -298,6 +300,20 @@ test(
       assert.deepEqual(await implementations(6, 'Second'), [])
       assert.deepEqual(await implementations(11, 'ReaderContract'), await implementations(8, 'IReader'))
     })
+    await t.test('symbol search distinguishes namespaces and filename search spans the folder', async () => {
+      const session = await call('caller', 'startSearch')
+      const search = query => call('caller', 'search', { token: session.token, query })
+      const { rows } = await search('#IReader')
+      assert.deepEqual(rows.filter(row => row.name === 'IReader').map(row => row.detail).sort(), ['First', 'Second'])
+      assert.ok(rows.every(row => row.range && row.path))
+      assert.equal((await search('Core.csproj')).rows[0].path, 'Core/Core.csproj')
+      await call('caller', 'openSearch', { token: session.token, ...rows[0] })
+      assert.equal(opened.at(-1).path, rows[0].path)
+    })
+    assert.deepEqual(impl.map(row => row.label).sort(), ['Hello.Greet(string)', 'Welcome.Greet(string)'])
+    assert.ok(impl.every(row => !('lines' in row)))
+    const snippet = await call('caller', 'preview', impl[0])
+    assert.match(snippet.lines[impl[0].range.start.line - snippet.firstLine], /Greet\(/)
     const refs = await feature('caller', 'references', { position, context: { includeDeclaration: true } })
     assert.ok(refs.some((r) => r.path === 'App/Caller.cs' && r.range.start.line === 4))
     assert.ok(refs.some((r) => r.path === 'Core/IGreeting.cs'))
@@ -341,6 +357,15 @@ test(
       await call('caller', 'feature', { method: 'hover', revision: 0, params: { position } }),
       null,
     )
+    await t.test('edited project membership invalidates the connected owner', async () => {
+      const project = path.join(root, 'App/App.csproj')
+      await writeFile(project, (await readFile(project, 'utf8')).replace('</Project>',
+        '<ItemGroup><Compile Remove="Caller.cs" /></ItemGroup></Project>'))
+      await call('tree', 'solutions', { refresh: true })
+      const response = await handlers.get('feature')({ method: 'definition', params: { position }, revision: revisions.caller },
+        { panel: { id: 'caller' }, signal: AbortSignal.timeout(10000) })
+      assert.match(response.error, /No C# project contains/)
+    })
     assert.equal(await readFile(path.join(root, 'App/Caller.cs'), 'utf8'), original)
   },
 )

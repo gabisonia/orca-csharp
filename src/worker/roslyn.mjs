@@ -119,17 +119,16 @@ export class Roslyn {
       await this.rpc.sendNotification('textDocument/didClose', { textDocument: { uri } })
   }
   async request(method, uri, params, signal) {
+    return this.sendRequest('textDocument/' + method, { ...params, textDocument: { uri } }, signal)
+  }
+  async sendRequest(method, params, signal) {
     await this.ready
     signal?.throwIfAborted()
     const source = new CancellationTokenSource()
     const cancel = () => source.cancel()
     signal?.addEventListener('abort', cancel, { once: true })
     try {
-      return await this.rpc.sendRequest(
-        'textDocument/' + method,
-        { ...params, textDocument: { uri } },
-        source.token,
-      )
+      return await this.rpc.sendRequest(method, params, source.token)
     } finally {
       signal?.removeEventListener('abort', cancel)
       source.dispose()

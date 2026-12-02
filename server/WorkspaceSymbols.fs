@@ -1,0 +1,42 @@
+module Orca.CSharp.WorkspaceSymbols
+
+open System
+open Microsoft.CodeAnalysis
+open Microsoft.CodeAnalysis.FindSymbols
+open Ionide.LanguageServerProtocol.Types
+open CSharpLanguageServer.Lsp.Workspace
+open CSharpLanguageServer.Lsp.WorkspaceFolder
+open CSharpLanguageServer.Roslyn.Conversions
+open CSharpLanguageServer.Runtime.RequestScheduling
+open CSharpLanguageServer.Types
+
+// Include the declaring namespace/type in the picker, even for linked files
+// and multiple declarations in the same source file.
+let handle (context: RequestContext) (p: WorkspaceSymbolParams) = async {
+    let! folders = context.GetWorkspaceFolderList()
+    let! ct = Async.CancellationToken
+    let matches = ResizeArray<bool * SymbolInformation>()
+    for folder in folders do
+        let! wf, solution = context.LoadWorkspaceFolder(folder.Uri)
+        match wf, solution with
+        | Some loaded, Some solution when not (String.IsNullOrWhiteSpace p.Query) ->
+            let! symbols =
+                SymbolFinder.FindSourceDeclarationsWithPatternAsync(solution, p.Query, SymbolFilter.TypeAndMember, cancellationToken = ct)
+                |> Async.AwaitTask
+            for symbol in symbols do
+                ct.ThrowIfCancellationRequested()
+                let exact = String.Equals(symbol.Name, p.Query, StringComparison.OrdinalIgnoreCase)
+                let container = symbol.ContainingSymbol.ToDisplayString()
+                let toUri path = workspaceFolderPathToUri path loaded
+                for item in SymbolInformation.fromSymbol toUri SymbolDisplayFormat.MinimallyQualifiedFormat symbol do
+                    matches.Add(not exact, { item with ContainerName = Some container })
+        | _ -> ()
+    let rows =
+        matches
+        |> Seq.distinct
+        |> Seq.sortBy (fun (rank, item) -> rank, item.Name, item.ContainerName, item.Location)
+        |> Seq.truncate 100
+        |> Seq.map snd
+        |> Seq.toArray
+    return rows, LspWorkspaceUpdate.Empty
+}

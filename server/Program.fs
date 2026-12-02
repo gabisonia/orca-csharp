@@ -16,13 +16,13 @@ open CSharpLanguageServer.Runtime.ServerStateLoop
 open CSharpLanguageServer.Types
 open CSharpLanguageServer.Util
 
-let implementation (actor: MailboxProcessor<ServerEvent>) (request: JsonRpcRequestContext) = async {
+let readOnly handler (actor: MailboxProcessor<ServerEvent>) (request: JsonRpcRequestContext) = async {
     let! ctx = actor.PostAndAsyncReply(fun reply ->
         EnterRequestContext(request.RequestOrdinal, request.MethodName, ReadOnly, request.CancellationTokenSource, reply))
     let mutable update = LspWorkspaceUpdate.Empty
     try
         let parameters = request.Params.Value |> LSPAny.fromJsonElement |> deserialize
-        let! locations, changes = Implementation.handle ctx parameters
+        let! locations, changes = handler ctx parameters
         update <- changes
         return Ok (serialize locations).JsonElement
     finally
@@ -40,7 +40,9 @@ let startServer args =
         let client = new CSharpLspClient(sendJsonRpcNotification rpc, sendJsonRpcCall rpc)
         actor.Post(ServerStarted(client, fun () -> getJsonRpcStats rpc))
         let calls, notifications = Server.configureRpcTransport config actor rpc
-        calls |> Map.add "textDocument/implementation" (implementation actor), notifications)
+        calls
+        |> Map.add "textDocument/implementation" (readOnly Implementation.handle actor)
+        |> Map.add "workspace/symbol" (readOnly WorkspaceSymbols.handle actor), notifications)
     transport.PostAndAsyncReply(AwaitShutdown) |> Async.RunSynchronously
     0
 

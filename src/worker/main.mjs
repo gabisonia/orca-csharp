@@ -1,11 +1,10 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   candidates,
   dotnet,
-  indexWorkspace,
   inside,
   resolveFile,
   run,
@@ -13,6 +12,7 @@ import {
   findProjectTarget,
   solutionProjects,
 } from './workspace.mjs'
+import { workspaceIndex, searchFiles } from './search.mjs'
 import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
 
@@ -29,7 +29,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     jumps = new Map(),
     explorers = new Map(),
     treeStates = new Map()
-  let preparing
+  const indexes = new Map(),
+    preparing = new Map(),
+    searches = new Map(),
+    lastTargets = new Map()
+  function indexFor(ws) {
+    if (!indexes.has(ws.root)) indexes.set(ws.root, workspaceIndex(ws.root))
+    return indexes.get(ws.root)
+  }
   let stopped = false
   const key = (...parts) => JSON.stringify(parts)
   const post = (tab, event, data) => orca.panels.post(event, data, { panel: tab.id })
@@ -48,7 +55,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     return jump?.expires > Date.now() ? jump.range : null
   }
   async function service(tab) {
+    const membership = indexFor(tab.ws).membership
     let server = servers.get(tab.group)
+    if (server && server.membership !== membership) {
+      servers.delete(tab.group)
+      clearTimeout(server.idleTimer)
+      server.stop()
+      server = null
+    }
     if (!server) {
       server = startServer({
         root: tab.ws.root,
@@ -65,6 +79,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
             if (t.group === tab.group) post(t, 'disconnected', { reason: reason.slice(-500) })
         },
       })
+      server.membership = membership
       servers.set(tab.group, server)
       server.replay = Promise.all(
         [...tabs.values()]
@@ -77,7 +92,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     return server
   }
   function retireWhenIdle(group, server) {
-    const idle = () => servers.get(group) === server &&
+    const idle = () =>
+      servers.get(group) === server &&
       ![...tabs.values(), ...previews.values()].some((tab) => tab.group === group)
     if (!server || !idle()) return
     clearTimeout(server.idleTimer)
@@ -90,7 +106,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   }
   async function release(id, clearChoice = true) {
     if (clearChoice) choices.delete(id)
-    if (preparing?.id === id) preparing.cancelled = true
+    preparing.get(id)?.abort()
     const tab = tabs.get(id) || previews.get(id)
     if (!tab) return
     clearTimeout(tab.expiry)
@@ -100,32 +116,13 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (connected) await server?.closeDocument(tab.uri)
     retireWhenIdle(tab.group, server)
   }
-  async function locations(tab, response, server) {
-    const output = []
-    const lines = new Map()
-    for (const item of [response || []].flat()) {
-      const uri = item.uri || item.targetUri,
-        range = item.targetSelectionRange || item.range
-      if (!uri?.startsWith('file:') || !range) continue
-      const file = fileURLToPath(uri)
-      if (!inside(tab.ws.root, file) || !/\.csx?$/i.test(file)) continue
-      const rel = path.relative(tab.ws.root, file)
-      if (!lines.has(file)) {
-        const safe = await resolveFile(tab.ws.root, rel, /\.csx?$/i).catch(() => null)
-        if (!safe) continue
-        lines.set(file, (server.documents.get(uri)?.text ?? (await readFile(safe, 'utf8'))).split(/\r?\n/))
-      }
-      const source = lines.get(file)
-      const firstLine = Math.max(0, range.start.line - 3)
-      output.push({
-        path: rel,
-        range,
-        preview: (source[range.start.line] || '').trim().slice(0, 160),
-        firstLine,
-        lines: source.slice(firstLine, range.start.line + 4),
-      })
-    }
-    return output
+  function location(ws, item) {
+    const uri = item?.uri || item?.targetUri
+    const range = item?.targetSelectionRange || item?.range
+    if (!uri?.startsWith('file:') || !range) return null
+    const file = fileURLToPath(uri)
+    if (!inside(ws.root, file) || !/\.csx?$/i.test(file)) return null
+    return { path: path.relative(ws.root, file), range, ...(item.label ? { label: item.label } : {}) }
   }
   const register = (name, fn) =>
     orca.panels.handle(name, async (input, { panel, signal }) => {
@@ -135,13 +132,16 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         return { error: e.message || String(e) }
       }
     })
-  register('solutions', async ({ solution, workspaceId }) => {
+  register('solutions', async ({ solution, workspaceId, refresh }) => {
     const ws = await workspace()
     if (workspaceId && ws.id !== workspaceId) throw Error('The active workspace changed.')
     const previous = explorers.get(ws.id)
     const snapshot = { ws, solution: solution ?? previous?.solution, contents: new Map() }
     explorers.set(ws.id, snapshot)
-    const index = await indexWorkspace(ws.root, false)
+    const cache = indexFor(ws)
+    if (refresh) cache.invalidate(true)
+    cache.refreshIfUnwatched()
+    const index = await cache.read()
     snapshot.solution = index.solutions.includes(snapshot.solution)
       ? snapshot.solution
       : index.solutions.length === 1
@@ -207,32 +207,51 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     })
   }
   register('prepare', async (input, id, signal) => {
-    if (preparing || tabs.has(id) || previews.has(id) || !input.hash) return
-    const task = (preparing = { id, cancelled: false })
-    const cancelled = () => task.cancelled || signal?.aborted || stopped
+    if (tabs.has(id) || !input.hash) return
+    preparing.get(id)?.abort()
+    const previous = previews.get(id)
+    if (previous) await release(id)
+    const controller = new AbortController()
+    preparing.set(id, controller)
+    signal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    const cancelled = () => signal.aborted || stopped
     let group, server
     try {
       const ws = await workspace()
-      const index = await indexWorkspace(ws.root)
+      const cache = indexFor(ws)
+      cache.refreshIfUnwatched()
+      const { generation, membership } = cache
+      // A watcher can report a rename after this request. Verify against a fresh
+      // source inventory before automatically assigning a path to an anonymous tab.
+      const index = await cache.read(true)
       if (cancelled()) return
       const matches = (await candidates(ws.root, index, input)).filter((row) => row.matches)
       if (matches.length !== 1 || !/\.cs$/i.test(matches[0].path)) return
       const file = await resolveFile(ws.root, matches[0].path, /\.cs$/i)
+      const pending = jumps.get(key(ws.id, file))
+      if (pending?.range && pending.expires > Date.now())
+        post({ id }, 'destination', { hash: input.hash, range: pending.range })
+      const preferred = explorers.get(ws.id)?.solution
       const owner = await ownerFor(ws, index, file, signal)
       if (!owner || cancelled()) return
       group = key(ws.id, owner.target)
       const cold = !servers.has(group)
       server = await service({ ws, target: owner.target, group })
-      // Reading document symbols loads the solution and the file's semantic
-      // model from disk. Only a confirmed tab can send didOpen or didChange.
-      if (cold) await server.request('documentSymbol', pathToFileURL(file).href, {}, signal)
+      // A declaration lookup loads the solution and Roslyn's shared search
+      // indexes before the first workspace-symbol or implementation command.
+      if (cold)
+        await server.sendRequest(
+          'workspace/symbol',
+          { query: path.basename(file, path.extname(file)) },
+          signal,
+        )
       if (cancelled() || servers.get(group) !== server) return
-      const preview = { group }
+      const preview = { ws, group, file, owner, generation, membership, preferred, hint: input }
       previews.set(id, preview)
       expireLease(id, preview)
       return true
     } finally {
-      preparing = null
+      if (preparing.get(id) === controller) preparing.delete(id)
       retireWhenIdle(group, server)
     }
   })
@@ -240,7 +259,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     let choice = choices.get(id)
     if (!choice || input.reset) {
       const ws = await workspace()
-      choice = { ws, index: await indexWorkspace(ws.root) }
+      choice = { ws, index: await indexFor(ws).read() }
       choices.set(id, choice)
     }
     const { ws, index } = choice
@@ -269,8 +288,28 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     choice.owner = owner
     return owner ? [owner.target] : []
   })
-  register('bind', async ({ target }, id) => {
-    const choice = choices.get(id)
+  register('autoBind', async ({ hash }, id, signal) => {
+    const choice = previews.get(id)
+    if (!choice || choice.hint.hash !== hash) return null
+    const ws = await workspace()
+    if (ws.id !== choice.ws.id || ws.root !== choice.ws.root) return null
+    const cache = indexFor(ws)
+    if (cache.generation !== choice.generation || explorers.get(ws.id)?.solution !== choice.preferred) {
+      const generation = cache.generation
+      const index = await cache.read(true)
+      const matches = (await candidates(ws.root, index, choice.hint)).filter((row) => row.matches)
+      if (matches.length !== 1 || path.resolve(ws.root, matches[0].path) !== choice.file) return null
+      if (cache.membership !== choice.membership || explorers.get(ws.id)?.solution !== choice.preferred) {
+        choice.owner = await ownerFor(ws, index, choice.file, signal)
+        if (!choice.owner) return null
+      }
+      if (cache.generation !== generation) return { retry: true }
+    }
+    if (previews.get(id) !== choice || signal?.aborted) return null
+    return bind(id, choice.owner.target, choice)
+  })
+  register('bind', ({ target }, id) => bind(id, target, choices.get(id)))
+  async function bind(id, target, choice) {
     if (!choice?.owner || choice.owner.target !== target) throw Error('Refresh the current file connection.')
     const { ws, file } = choice
     await release(id)
@@ -284,14 +323,44 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       group: key(ws.id, target),
       uri: pathToFileURL(file).href,
       revision: -1,
+      membership: indexFor(ws).membership,
     }
     tabs.set(id, tab)
-    return { workspaceId: ws.id, ...choice.owner, range: takeJump(tab) }
-  })
+    lastTargets.set(ws.id, target)
+    return { workspaceId: ws.id, path: path.relative(ws.root, file), ...choice.owner, range: takeJump(tab) }
+  }
   function binding(id) {
     const tab = tabs.get(id)
     if (!tab) throw Error('Reconnect this file to its workspace.')
     return tab
+  }
+  async function checkMembership(tab) {
+    const cache = indexFor(tab.ws)
+    if (tab.membership === cache.membership) return
+    if (tab.checking) return tab.checking
+    const generation = cache.membership
+    tab.checking = (async () => {
+      const owner = await ownerFor(tab.ws, await cache.read(), tab.file)
+      if (tabs.get(tab.id) !== tab) throw Error('The active file changed.')
+      if (!owner) throw Error('No C# project contains ' + path.relative(tab.ws.root, tab.file))
+      if (owner.target !== tab.target) {
+        const previous = tab.group,
+          server = servers.get(previous)
+        await server?.closeDocument(tab.uri)
+        tab.target = owner.target
+        tab.group = key(tab.ws.id, owner.target)
+        retireWhenIdle(previous, server)
+        if (tab.text !== undefined) await (await service(tab)).sync(tab.uri, tab.text)
+      }
+      tab.membership = generation
+      lastTargets.set(tab.ws.id, owner.target)
+      post(tab, 'scope', { ...owner, path: path.relative(tab.ws.root, tab.file) })
+    })()
+    try {
+      await tab.checking
+    } finally {
+      tab.checking = null
+    }
   }
   register('sync', async ({ revision, text, part, last }, id) => {
     const tab = binding(id)
@@ -304,6 +373,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     tab.text = tab.buffer.chunks.join('')
     tab.buffer = null
     tab.revision = revision
+    await checkMembership(tab)
     const server = await service(tab)
     await server.sync(tab.uri, tab.text)
   })
@@ -311,10 +381,28 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const tab = binding(id)
     if (!methods.has(method)) throw Error('Unknown C# editor action.')
     if (revision !== tab.revision) return null
+    await checkMembership(tab)
     const server = await service(tab)
     let result = await server.request(method, tab.uri, params, signal)
     if (revision !== tab.revision || tabs.get(id) !== tab) return null
-    if (navigation.has(method)) result = await locations(tab, result, server)
+    if (navigation.has(method)) {
+      const rows = [result || []]
+        .flat()
+        .map((item) => location(tab.ws, item))
+        .filter(Boolean)
+      const paths = [...new Set(rows.map((row) => row.path))]
+      const safe = new Map()
+      for (let i = 0; i < paths.length; i += 32) {
+        signal?.throwIfAborted()
+        await Promise.all(
+          paths.slice(i, i + 32).map(async (rel) => {
+            const file = await resolveFile(tab.ws.root, rel, /\.csx?$/i).catch(() => null)
+            if (file) safe.set(rel, path.relative(tab.ws.root, file))
+          }),
+        )
+      }
+      result = rows.filter((row) => safe.has(row.path)).map((row) => ({ ...row, path: safe.get(row.path) }))
+    }
     if (method === 'completion') {
       const fields = [
         'label',
@@ -344,6 +432,79 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     tab.responses ??= new Map()
     tab.responses.set(method, { token, json })
     return { transfer: token, length: json.length }
+  })
+  register('preview', async ({ path: rel, range }, id, signal) => {
+    const tab = binding(id)
+    const file = await resolveFile(tab.ws.root, rel, /\.csx?$/i)
+    const live = servers.get(tab.group)?.documents.get(pathToFileURL(file).href)
+    const info = live || (await stat(file))
+    const version = live ? 'live:' + live.version : 'disk:' + info.mtimeMs + ':' + info.size
+    if (tab.preview?.file !== file || tab.preview.version !== version) {
+      const text = live?.text ?? (await readFile(file, { encoding: 'utf8', signal }))
+      tab.preview = { file, version, lines: text.split(/\r?\n/) }
+    }
+    const firstLine = Math.max(0, range.start.line - 3)
+    const offsets = []
+    const lines = tab.preview.lines.slice(firstLine, range.start.line + 4).map((text, i) => {
+      const column = firstLine + i === range.start.line ? range.start.character : 0
+      const start = text.length > 4000 ? Math.max(0, column - 200) : 0
+      offsets.push(start)
+      return text.slice(start, start + 4000)
+    })
+    return { firstLine, lines, offsets }
+  })
+  register('startSearch', async (_, id) => {
+    const ws = await workspace()
+    const cache = indexFor(ws)
+    cache.refreshIfUnwatched()
+    const index = await cache.read()
+    const tab = tabs.get(id)
+    if (tab?.ws.id === ws.id) await checkMembership(tab)
+    const target =
+      (tab?.ws.id === ws.id && tab.target) ||
+      explorers.get(ws.id)?.solution ||
+      lastTargets.get(ws.id) ||
+      (index.solutions.length === 1 && index.solutions[0]) ||
+      (index.projects.length === 1 && index.projects[0]) ||
+      null
+    const session = { ws, target, token: randomUUID() }
+    searches.set(id, session)
+    return { token: session.token, workspace: ws.name, target }
+  })
+  register('search', async ({ token, query }, id, signal) => {
+    const session = searches.get(id)
+    if (session?.token !== token) throw Error('Open Quick Open again.')
+    const { ws } = session
+    if (!query.startsWith('#')) return { rows: searchFiles(await indexFor(ws).read(), query) }
+    const pattern = query.slice(1).trim()
+    const tab = tabs.get(id)
+    session.target ||=
+      (tab?.ws.id === ws.id && tab.target) || explorers.get(ws.id)?.solution || lastTargets.get(ws.id)
+    const target = session.target
+    if (!pattern || !target) return { rows: [], target: target || null }
+    const group = key(ws.id, target)
+    const server = await service({ ws, target, group })
+    try {
+      const symbols = await server.sendRequest('workspace/symbol', { query: pattern }, signal)
+      const rows = []
+      for (const symbol of symbols || []) {
+        const loc = location(ws, symbol.location)
+        if (loc)
+          rows.push({ ...loc, name: symbol.name, kind: symbol.kind, detail: symbol.containerName || '' })
+      }
+      return { rows, target, capped: symbols?.length >= 100 }
+    } finally {
+      retireWhenIdle(group, server)
+    }
+  })
+  register('openSearch', async ({ token, path: rel, range }, id) => {
+    const session = searches.get(id)
+    if (session?.token !== token) throw Error('Open Quick Open again.')
+    const ws = await workspace()
+    if (ws.root !== session.ws.root || ws.id !== session.ws.id) throw Error('The active workspace changed.')
+    if (/\.csx?$/i.test(rel)) return openFile(ws, rel, range, { target: session.target })
+    await resolveFile(ws.root, rel, /./)
+    await orca.host.call('editor.open', { workspaceId: ws.id, path: rel })
   })
   register('completionInfo', async ({ batch, index }, id) => {
     const tab = binding(id)
@@ -391,8 +552,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   )
   function expireLease(id, tab) {
     tab.expiry = setTimeout(() => {
-      if ((tabs.get(id) || previews.get(id)) === tab)
-        release(id, false).catch((e) => orca.log(e.message))
+      if ((tabs.get(id) || previews.get(id)) === tab) release(id, false).catch((e) => orca.log(e.message))
     }, 10000)
     tab.expiry.unref()
   }
@@ -413,9 +573,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if ((tabs.get(id) || previews.get(id)) === tab && tab.lease === token) expireLease(id, tab)
     return true
   })
-  register('close', (_, id) => release(id))
+  register('close', (_, id) => {
+    searches.delete(id)
+    return release(id)
+  })
   return () => {
     stopped = true
+    for (const task of preparing.values()) task.abort()
+    for (const cache of indexes.values()) cache.close()
     for (const server of servers.values()) {
       clearTimeout(server.idleTimer)
       server.stop()

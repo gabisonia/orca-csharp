@@ -1,6 +1,6 @@
 # C# for Orca
 
-A C# editor and Solution Explorer for Orca Desktop. Browse a solution, complete a member from another project, and inspect references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. A local Roslyn language server provides completion, signature help, diagnostics, formatting, and navigation.
+A C# editor and Solution Explorer for Orca Desktop. Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. A local Roslyn language server provides completion, signature help, diagnostics, formatting, and navigation.
 
 ![Peek References showing the callers of a C# method, with Solution Explorer on the right](docs/peek-references.png)
 
@@ -23,9 +23,15 @@ Run the approval command printed by Orca to enable the plugin. The worker uses w
 
 1. Open a local workspace in Orca and select **Solution Explorer** in the right sidebar. A single solution opens automatically. When several solutions exist, the explorer shows all projects. You can filter the tree to a particular solution. In a workspace without a solution, the projects appear at the root.
 2. Expand a project and open a C# file. The tree uses the project's evaluated compile items, including linked files inside the workspace. Use **Refresh** after adding files or editing a project.
-3. Select the **C#** view if Orca shows Source. Click **Connect this file** and confirm the workspace-relative path. Orca supplies the tab's text without its path, so check the suggestion when files have identical contents. The editor finds the nearest project that compiles the file and uses its smallest containing solution by C# project count. A solution selected in the explorer takes precedence when it contains the file. Navigation between files carries the originating solution with it.
+3. Select the **C#** view if Orca shows Source. The editor connects automatically when the tab's contents match exactly one saved C# file. When the path is ambiguous, **Connect this file** lets you confirm it. The editor finds the nearest project that compiles the file and uses its smallest containing solution by C# project count. An applicable solution selected in the explorer takes precedence. Navigation carries that context into the destination tab.
 
-While you read a C# tab that matches one workspace file, the plugin loads its solution and prepares Roslyn in the background. File confirmation connects the live editor buffer, including unsaved edits.
+The first tab in a solution starts Roslyn and prepares its declaration index. Other tabs share that process and navigation uses the live buffers, including unsaved edits.
+
+## Quick Open
+
+Click the magnifier in the editor or Solution Explorer. Type a filename or part of its path to search the open folder. Type `#` followed by a type or member name to search the active solution. Results show the declaring type or namespace and the file path. For broad symbol queries, refine the name to narrow the first 100 results. Use the arrow keys to select a result and Enter to open it.
+
+![Quick Open showing three Greet methods with their declaring types and paths](docs/quick-open.png)
 
 Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. For cross-project features, restore the solution's NuGet dependencies. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
 
@@ -34,14 +40,20 @@ Syntax highlighting, commenting, and editing also work for standalone `.cs` and 
 | Action | Shortcut |
 | --- | --- |
 | Complete at cursor | Ctrl+Space |
-| Go to definition | F12 |
+| Quick Open from the editor | Cmd/Ctrl+P |
+| Go to definition | F12 or Cmd/Ctrl+click |
+| Peek definition | Alt+F12 |
 | Go to implementation | Cmd/Ctrl+F12 |
 | Peek references | Shift+F12 |
 | Show signature help | Cmd/Ctrl+Shift+Space |
 | Format document | Shift+Alt+F |
 | Toggle line comment | Cmd/Ctrl+/ |
 
-Right-click a symbol or open the **•••** menu for editor actions. If the tab is unconnected, confirm the current file. The dialog shows progress while Roslyn loads the solution and looks up the original symbol. When the current file matches the tab text, filtering for another path and clicking **open file** opens that file in Orca. When several implementations match, use Up and Down to preview them. Click a result or press Enter to open it. Escape returns to the editor. A newly opened destination needs its path confirmed once before Orca can select the exact symbol.
+Right-click a symbol or open the **•••** menu for editor actions. A single definition or implementation opens at its exact source range. Multiple implementations open inline, grouped by source file with their declaring type and line number. Up and Down preview the selected result. Click or press Enter to jump, or Escape to return to the editor. Peek Definition opens the preview even for a single result.
+
+## Feature coverage
+
+The plugin covers source navigation, Solution Explorer, completion, hover and signature help, diagnostics, formatting, and commenting. Rename Symbol, lightbulb code actions, test discovery, debugging, and NuGet management are outside the current release.
 
 ## Development
 

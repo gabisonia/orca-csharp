@@ -5,7 +5,7 @@
   gap: 4px;
   height: 29px;
   padding: 0 6px 0 12px;
-  box-shadow: 0 1px 3px #0002;
+  border-bottom: 1px solid var(--border);
   z-index: 2;
 }
 #crumbs {
@@ -32,12 +32,6 @@
   margin: 0 6px;
   color: var(--muted);
 }
-.cs-icon::before {
-  content: 'C#';
-  font: 600 10px var(--mono);
-  color: var(--type);
-  margin-right: 5px;
-}
 #crumbs,
 #status {
   color: var(--muted);
@@ -54,7 +48,6 @@
   white-space: nowrap;
 }
 #actions {
-  margin-left: auto;
   letter-spacing: 1px;
 }
 #commands,
@@ -262,8 +255,8 @@ h2 {
 }
 .peek-body {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  height: min(155px, 32vh);
+  grid-template-columns: minmax(0, 3fr) minmax(145px, 2fr);
+  height: min(184px, 40vh);
 }
 .source {
   overflow: auto;
@@ -308,15 +301,6 @@ h2 {
   color: var(--chosen-fg);
 }
 @media (max-width: 480px) {
-  .peek-body {
-    height: min(215px, 41vh);
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 1fr;
-  }
-  .matches {
-    border: 0;
-    border-top: 1px solid var(--border);
-  }
   #bar {
     padding-left: 6px;
   }
@@ -336,4 +320,100 @@ h2 {
 }
 .cm-editor .cm-completionIcon-field::after {
   content: '◇';
+}
+#bar #quick {
+  margin-left: auto;
+}
+#commands button {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  border-radius: 2px;
+}
+#commands kbd {
+  margin-left: auto;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+}
+#crumbs span:last-child::before {
+  content: '›  C#';
+  color: var(--type);
+  font-size: 11px;
+}
+.cm-tooltip-autocomplete li {
+  padding-inline: 5px;
+}
+.cm-editor .cm-completionIcon-interface,
+.cm-editor .cm-completionIcon-class {
+  color: var(--type);
+}
+.cm-editor .cm-completionIcon-property,
+.cm-editor .cm-completionIcon-field {
+  color: var(--info);
+}
+.peek {
+  width: min(100%, calc(100vw - 60px));
+  font-family: -apple-system, 'Segoe UI', sans-serif;
+}
+.peek header {
+  height: 29px;
+  background: color-mix(in srgb, var(--focus) 9%, var(--popup));
+}
+.peek header span {
+  padding: 1px 5px;
+  font-size: 11px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.matches .group,
+.matches button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+}
+.matches .group {
+  position: sticky;
+  top: 0;
+  background: var(--popup);
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.matches .group::before {
+  content: 'C#';
+  font: 600 10px var(--mono);
+  color: var(--type);
+}
+.matches .group small,
+.matches button small {
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+.matches .group small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: inherit;
+}
+.matches button {
+  padding-left: 26px;
+}
+.matches button small {
+  margin-left: auto;
+}
+.matches button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 720px) {
+  .peek-body {
+    height: min(250px, 51vh);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .matches {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
 }

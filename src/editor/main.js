@@ -8,6 +8,7 @@ import { HighlightStyle, syntaxHighlighting, indentUnit } from '@codemirror/lang
 import { tags } from '@lezer/highlight'
 import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
+import { quickOpen } from '../quick-open.js'
 import { fileHint } from '../file-hint.mjs'
 import { peekField, showPeek, closePeek } from './peek.js'
 import { setSignature, signatureField, signatureTip } from './signature.js'
@@ -30,7 +31,7 @@ const run =
     Promise.resolve()
       .then(() => fn(...args))
       .catch(showError)
-async function call(name, input, options) {
+async function call(name, input = {}, options) {
   const reply = await orca.plugin.request(name, input, { timeoutMs: 120000, ...options })
   if (reply.error) throw Error(reply.error)
   return reply.value
@@ -329,7 +330,50 @@ function picker(title, rows, choose, search) {
   if (!dlg.open) dlg.showModal()
   ;(search ? input : $('items').firstElementChild || $('dismiss')).focus()
 }
+let autoConnection, prepareOnDemand
+function setScope(response, path, target) {
+  if (bound?.path === path) bound.target = target
+  else bound = { path, target }
+  $('recover').hidden = true
+  $('connect').hidden = true
+  const project =
+    response.project
+      ?.split(/[\\/]/)
+      .pop()
+      .replace(/\.csproj$/i, '') || target
+  const parts = [project, ...(response.display || path).split(/[\\/]/)]
+  $('crumbs').replaceChildren(
+    ...parts.map((part) => {
+      const span = document.createElement('span')
+      span.title = span.textContent = part
+      return span
+    }),
+  )
+  $('crumbs').title = path + ' · ' + target
+}
+async function attach(response, path, target) {
+  setScope(response, path, target)
+  beginLease()
+  sent = -1
+  try {
+    await sync()
+    return true
+  } catch (error) {
+    recover(error)
+    return false
+  }
+}
 async function connect(afterBind, command) {
+  if (!bound && !autoConnection) prepareOnDemand()
+  if (autoConnection && !bound) {
+    status('Connecting to the workspace…')
+    await autoConnection
+    if (bound) {
+      status('')
+      if (afterBind) await afterBind()
+      return
+    }
+  }
   const list = (query, reset) => call('files', { ...diskHint, query, reset })
   status('Finding this file in the workspace…')
   const result = await list('', true)
@@ -378,32 +422,7 @@ async function connect(afterBind, command) {
       if (syncing) await syncing.catch(() => {})
       if (!step.active()) return
       const response = await call('bind', { target })
-      bound = { path: file.path, target }
-      beginLease()
-      sent = -1
-      $('recover').hidden = true
-      $('connect').hidden = true
-      const parts = [
-        response.project
-          ?.split(/[\\/]/)
-          .pop()
-          .replace(/\.csproj$/i, '') || target,
-        ...(response.display || file.path).split(/[\\/]/),
-      ]
-      $('crumbs').replaceChildren(
-        ...parts.map((part) => {
-          const span = document.createElement('span')
-          span.title = span.textContent = part
-          return span
-        }),
-      )
-      $('crumbs').title = file.path + ' · ' + target
-      try {
-        await sync()
-      } catch (e) {
-        recover(e)
-        return
-      }
+      if (!(await attach(response, file.path, target))) return
       if (!step.active()) {
         diagnostics(0)
         return
@@ -453,7 +472,7 @@ function beginLease() {
   })()
 }
 let navigationRequest
-async function navigate(method, label) {
+async function navigate(method, label, peek = false) {
   const { state } = view
   const selection = state.selection.main
   // A double-click or a search match leaves the selection head just past
@@ -468,12 +487,17 @@ async function navigate(method, label) {
         status('The source changed. Close this dialog and select the symbol again.')
         return
       }
-      return findLocations(method, label, position, step)
+      return findLocations(method, label, position, step, peek)
     }, 'Find ' + label.toLowerCase())
   }
-  return findLocations(method, label, position)
+  return findLocations(method, label, position, null, peek)
 }
-async function findLocations(method, label, position, step) {
+function wordRange(state, position) {
+  const pos = offset(state.doc, position)
+  const word = state.wordAt(pos)
+  return word ? [word.from, word.to] : [pos, pos]
+}
+async function findLocations(method, label, position, step, peek) {
   navigationRequest?.abort()
   const request = (navigationRequest = new AbortController())
   const progress = 'Finding ' + label.toLowerCase() + '…'
@@ -490,16 +514,17 @@ async function findLocations(method, label, position, step) {
   navigationRequest = null
   if (step && !step.active()) return
   if (request.signal.aborted || !results) {
-    if ($('status').textContent === progress) status(step ? 'Search interrupted. Close this dialog and try again.' : '')
+    if ($('status').textContent === progress)
+      status(step ? 'Search interrupted. Close this dialog and try again.' : '')
     return
   }
-  if (results.length === 0 && method === 'implementation') {
+  if (results.length === 0) {
     if (!step) closePeek(view)
-    status('No source implementations found in ' + bound.target)
+    status('No source ' + label.toLowerCase() + ' found in ' + bound.target)
     return
   }
   status('')
-  if (results.length === 1 && method !== 'references') {
+  if (results.length === 1 && !peek && method !== 'references') {
     const item = results[0]
     status('Opening ' + item.path + '…')
     if (item.path !== bound.path) await call('open', { path: item.path, range: item.range })
@@ -514,6 +539,9 @@ async function findLocations(method, label, position, step) {
     view,
     'Peek ' + label,
     results,
+    (row, signal) => call('preview', { path: row.path, range: row.range }, { signal }),
+    colors,
+    view.state.sliceDoc(...wordRange(view.state, position)),
     run(async (row) => {
       if (row.path === bound.path) {
         closePeek(view)
@@ -542,10 +570,22 @@ async function signature() {
   if (view.state.selection.main.head !== pos || version !== popupVersion) return
   view.dispatch({ effects: setSignature.of(signatureTip(pos, result)) })
 }
+function openSearch() {
+  quickOpen(async (name, input, options) => {
+    if (name === 'search' && input.query.startsWith('#') && !bound) {
+      if (!autoConnection) prepareOnDemand()
+      await autoConnection
+      options?.signal?.throwIfAborted()
+    }
+    return call(name, input, options)
+  })
+}
 const actions = [
   ['Go to Definition', () => navigate('definition', 'Definitions')],
   ['Go to Implementation', () => navigate('implementation', 'Implementations')],
   ['Find References', () => navigate('references', 'References')],
+  ['Peek Definition', () => navigate('definition', 'Definition', true)],
+  ['Quick Open…', openSearch],
   ['Show Signature', signature],
   ['Format Document', format],
   ['Toggle Line Comment', () => !session.readOnly && toggleLineComment(view)],
@@ -565,6 +605,20 @@ function menu(x, y) {
     const button = document.createElement('button')
     button.setAttribute('role', 'menuitem')
     button.textContent = label
+    const mod = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl+'
+    const hint = {
+      'Go to Definition': 'F12',
+      'Go to Implementation': mod + 'F12',
+      'Find References': '⇧F12',
+      'Peek Definition': 'Alt+F12',
+      'Quick Open…': mod + 'P',
+    }[label]
+    if (hint) {
+      const shortcut = document.createElement('kbd')
+      shortcut.setAttribute('aria-hidden', 'true')
+      shortcut.textContent = hint
+      button.append(shortcut)
+    }
     button.onclick = run(async () => {
       hideMenu()
       view.focus()
@@ -632,12 +686,23 @@ async function start() {
             shortcut('F12', actions[0][1]),
             shortcut('Mod-F12', actions[1][1]),
             shortcut('Shift-F12', actions[2][1]),
+            shortcut('Alt-F12', actions[3][1]),
+            shortcut('Mod-p', openSearch),
             shortcut('Mod-Shift-Space', signature),
             shortcut('Shift-Alt-f', format),
             { key: 'Ctrl-Space', run: startCompletion },
           ]),
         ),
         EditorView.domEventHandlers({
+          mousedown(e, v) {
+            if (e.button !== 0 || !(navigator.platform.includes('Mac') ? e.metaKey : e.ctrlKey)) return false
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
+            if (pos == null || !v.state.wordAt(pos)) return false
+            e.preventDefault()
+            v.dispatch({ selection: { anchor: pos } })
+            run(actions[0][1])()
+            return true
+          },
           contextmenu(e, v) {
             e.preventDefault()
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
@@ -698,6 +763,7 @@ async function start() {
     }
   })
   $('connect').onclick = run(() => connect())
+  $('quick').onclick = openSearch
   if (orca.host?.has('editor.readTypography')) {
     let changed = false
     orca.on('editor.typography.changed', (settings) => {
@@ -750,6 +816,16 @@ async function start() {
     status('')
     diagnostics(0)
   })
+  orca.plugin.on('scope', (update) => {
+    if (bound) setScope(update, update.path, update.target)
+  })
+  let earlySelection
+  orca.plugin.on('destination', ({ hash, range }) => {
+    if (!bound && diskHint.hash === hash && revision === 0) {
+      earlySelection = JSON.stringify(range)
+      reveal(range)
+    }
+  })
   orca.plugin.on('reveal', (p) => reveal(p.range))
   orca.plugin.on('refresh', () => diagnostics())
   orca.plugin.on('disconnected', ({ reason }) => {
@@ -759,17 +835,31 @@ async function start() {
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))
   })
   const preparation = new AbortController()
-  function prepareVisibleTab() {
-    if (document.hidden) return
+  prepareOnDemand = () => {
+    if (autoConnection) return
     document.removeEventListener('visibilitychange', prepareVisibleTab)
     if (!bound && diskHint.bytes) {
-      // Preparation is optional. A confirmed connection reports actionable errors.
-      call('prepare', diskHint, { signal: preparation.signal })
-        .then((ready) => {
-          if (ready && !bound && !preparation.signal.aborted) beginLease()
-        })
-        .catch(() => {})
+      const hint = diskHint
+      autoConnection = (async () => {
+        let response
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (!(await call('prepare', hint, { signal: preparation.signal }))) return
+          if (bound || preparation.signal.aborted || diskHint.hash !== hint.hash) return
+          response = await call('autoBind', { hash: hint.hash })
+          if (!response?.retry) break
+        }
+        if (!response?.target || preparation.signal.aborted) return
+        if (!(await attach(response, response.path, response.target))) return
+        status('')
+        if (response.range && earlySelection !== JSON.stringify(response.range)) reveal(response.range)
+        diagnostics()
+      })().catch((error) => {
+        if (!preparation.signal.aborted) showError(error)
+      })
     }
+  }
+  function prepareVisibleTab() {
+    if (!document.hidden) prepareOnDemand()
   }
   document.addEventListener('visibilitychange', prepareVisibleTab, { signal: preparation.signal })
   prepareVisibleTab()

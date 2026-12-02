@@ -43,6 +43,7 @@ for (const name of [
   'README.md',
   'LICENSE',
   'docs/peek-references.png',
+  'docs/quick-open.png',
 ])
   await cp(name, path.join(out, name), { recursive: true })
 // Orca serves HTML frames from its own origin. Keep styles and the sidebar script
@@ -55,7 +56,8 @@ for (const dir of ['editor', 'panel']) {
     html = html.replace(link, () => '<style>' + css + '</style>')
   }
   if (dir === 'panel') {
-    const js = await readFile('panel/main.js', 'utf8')
+    const panel = await build({ ...shared, entryPoints: ['panel/main.js'], write: false, format: 'esm' })
+    const js = panel.outputFiles[0].text
     html = html.replace(
       '<script type="module" src="./main.js"></script>',
       () => '<script type="module">' + js + '</script>',

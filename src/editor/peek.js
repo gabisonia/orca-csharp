@@ -1,3 +1,5 @@
+import { highlightTree } from '@lezer/highlight'
+import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 import { StateEffect, StateField } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType } from '@codemirror/view'
 
@@ -17,11 +19,17 @@ export function closePeek(view, focus = true) {
 }
 
 class Peek extends WidgetType {
-  constructor(title, results, open) {
+  constructor(title, results, preview, colors, symbol, open) {
     super()
     this.title = title
     this.results = results
     this.open = open
+    this.preview = preview
+    this.colors = colors
+    this.symbol = symbol
+  }
+  destroy() {
+    this.request?.abort()
   }
   toDOM(view) {
     const wrap = document.createElement('section')
@@ -51,33 +59,28 @@ class Peek extends WidgetType {
       if (!groups.has(row.path)) groups.set(row.path, [])
       groups.get(row.path).push(row)
     }
-    function select(row, button) {
+    const select = async (row, button) => {
+      this.request?.abort()
+      const request = (this.request = new AbortController())
       for (const item of buttons) {
         item.setAttribute('aria-selected', item === button)
         item.tabIndex = item === button ? 0 : -1
       }
       source.replaceChildren()
-      const first = row.firstLine ?? row.range.start.line
-      for (const [i, line] of (row.lines || [row.preview]).entries()) {
-        const number = document.createElement('small')
-        number.textContent = first + i + 1
-        source.append(number)
-        if (first + i >= row.range.start.line && first + i <= row.range.end.line) {
-          const start = first + i === row.range.start.line ? row.range.start.character : 0
-          const end = first + i === row.range.end.line ? row.range.end.character : line.length
-          const mark = document.createElement('mark')
-          mark.textContent = line.slice(start, end)
-          source.append(line.slice(0, start), mark, line.slice(end))
-        } else source.append(line)
-        source.append('\n')
-      }
-      const mark = source.querySelector('mark')
-      if (mark && source.isConnected) {
-        const bounds = source.getBoundingClientRect()
-        const text = mark.getBoundingClientRect()
-        source.scrollTop += text.top + text.height / 2 - bounds.top - bounds.height / 2
-        if (text.right > bounds.right || text.left < bounds.left)
-          source.scrollLeft += text.left - bounds.left - 20
+      try {
+        const snippet = await this.preview(row, request.signal)
+        if (request.signal.aborted || !snippet) return
+        renderPreview(source, snippet, row.range, this.colors)
+        const mark = source.querySelector('mark')
+        if (mark && source.isConnected) {
+          const bounds = source.getBoundingClientRect()
+          const text = mark.getBoundingClientRect()
+          source.scrollTop += text.top + text.height / 2 - bounds.top - bounds.height / 2
+          if (text.right > bounds.right || text.left < bounds.left)
+            source.scrollLeft += text.left - bounds.left - 20
+        }
+      } catch (error) {
+        if (!request.signal.aborted) source.textContent = error.message
       }
     }
     for (const [path, rows] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
@@ -90,12 +93,24 @@ class Peek extends WidgetType {
       group.setAttribute('aria-label', path)
       const title = document.createElement('div')
       title.className = 'group'
-      title.textContent = path
+      const parts = path.split(/[\\/]/)
+      title.textContent = parts.pop()
+      title.title = path
+      const dir = document.createElement('small')
+      dir.textContent = parts.join('/')
+      title.append(dir)
       group.append(title)
       for (const row of rows) {
         const button = document.createElement('button')
         button.setAttribute('role', 'option')
-        button.textContent = row.range.start.line + 1 + '  ' + row.preview
+        const line = row.range.start.line + 1,
+          col = row.range.start.character + 1
+        const caption = document.createElement('span')
+        caption.textContent = row.label || this.symbol || 'Location'
+        const coords = document.createElement('small')
+        coords.textContent = line + ':' + col
+        button.append(caption, coords)
+        button.title = path + ' · ' + coords.textContent
         button.onfocus = () => select(row, button)
         const open = () => this.open(row)
         button.onclick = open
@@ -143,9 +158,60 @@ class Peek extends WidgetType {
     return wrap
   }
 }
-export function showPeek(view, title, rows, open) {
+function renderPreview(source, { firstLine, lines, offsets }, range, colors) {
+  const code = lines.join('\n'),
+    spans = []
+  highlightTree(csharpLanguage.parser.parse(code), colors, (from, to, style) =>
+    spans.push({ from, to, style }),
+  )
+  let pos = 0,
+    index = 0
+  for (const [i, line] of lines.entries()) {
+    const number = document.createElement('small')
+    number.textContent = firstLine + i + 1
+    source.append(number)
+    const lineNumber = firstLine + i,
+      end = pos + line.length
+    const marked = lineNumber >= range.start.line && lineNumber <= range.end.line
+    const startMark = marked
+      ? pos + (lineNumber === range.start.line ? Math.max(0, range.start.character - offsets[i]) : 0)
+      : end
+    const endMark = marked
+      ? Math.min(
+          end,
+          pos + (lineNumber === range.end.line ? Math.max(0, range.end.character - offsets[i]) : line.length),
+        )
+      : end
+    const mark = document.createElement('mark')
+    while (pos < end) {
+      while (spans[index]?.to <= pos) index++
+      const span = spans[index]
+      const styled = span && span.from <= pos
+      let stop = Math.min(end, (styled ? span.to : span?.from) ?? end)
+      if (pos < startMark) stop = Math.min(stop, startMark)
+      else if (pos < endMark) stop = Math.min(stop, endMark)
+      const parent = pos >= startMark && pos < endMark ? mark : source
+      if (parent === mark && !mark.parentNode) source.append(mark)
+      const text = code.slice(pos, stop)
+      if (styled) {
+        const token = document.createElement('span')
+        token.className = span.style
+        token.textContent = text
+        parent.append(token)
+      } else parent.append(text)
+      pos = stop
+    }
+    source.append('\n')
+    pos++
+  }
+}
+export function showPeek(view, title, rows, preview, colors, symbol, open) {
   const pos = view.state.doc.lineAt(view.state.selection.main.head).to
-  const decoration = Decoration.widget({ widget: new Peek(title, rows, open), block: true, side: 1 })
+  const decoration = Decoration.widget({
+    widget: new Peek(title, rows, preview, colors, symbol, open),
+    block: true,
+    side: 1,
+  })
   view.dispatch({
     effects: [setPeek.of(Decoration.set([decoration.range(pos)])), EditorView.scrollIntoView(pos)],
   })
