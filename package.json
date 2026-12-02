@@ -1,0 +1,28 @@
+{
+  "name": "orca-csharp",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "setup:server": "dotnet tool restore --tool-manifest server/dotnet-tools.json",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@codincod/codemirror-lang-csharp": "^0.1.1",
+    "@lezer/highlight": "^1.2.5",
+    "codemirror": "^6.0.2",
+    "esbuild": "^0.28.2",
+    "vscode-jsonrpc": "^10.0.2"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}

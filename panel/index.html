@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Solution Explorer</title>
+    <link rel="stylesheet" href="../editor/modern.css" />
+    <style>
+      body {
+        background: var(--sidebar);
+        margin: 0;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 6px 0 10px;
+        height: 34px;
+      }
+      h1 {
+        font-size: 11px;
+        font-weight: 650;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+        text-transform: uppercase;
+      }
+      select {
+        margin: 2px 8px 8px;
+        width: calc(100% - 16px);
+      }
+      #tree {
+        overflow: auto;
+        flex: 1;
+        padding-bottom: 6px;
+      }
+      [role='treeitem'] {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        height: 23px;
+        white-space: nowrap;
+        padding-right: 8px;
+        cursor: pointer;
+        user-select: none;
+      }
+      [role='treeitem']:hover {
+        background: var(--hover);
+      }
+      [role='treeitem'][aria-selected='true'] {
+        background: var(--chosen);
+        color: var(--chosen-fg);
+      }
+      [role='treeitem']:focus-visible {
+        outline-offset: -1px;
+      }
+      .arrow {
+        flex: 0 0 10px;
+        height: 12px;
+        position: relative;
+      }
+      [aria-expanded] > .arrow::before {
+        content: '';
+        position: absolute;
+        width: 5px;
+        height: 5px;
+        border: solid currentColor;
+        border-width: 1px 1px 0 0;
+        transform: translate(1px, 3px) rotate(45deg);
+      }
+      [aria-expanded='true'] > .arrow::before {
+        transform: translate(1px, 2px) rotate(135deg);
+      }
+      .name {
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+      .icon {
+        width: 17px;
+        flex: none;
+        text-align: center;
+        font: 600 11px/1 monospace;
+      }
+      .icon svg {
+        display: block;
+        margin: auto;
+        width: 15px;
+        height: 15px;
+      }
+      .icon.file {
+        color: var(--type);
+      }
+      .solution {
+        color: var(--control);
+      }
+      .project {
+        color: var(--type);
+      }
+      .folder {
+        color: var(--function);
+      }
+      #message:empty {
+        display: none;
+      }
+      #message {
+        color: var(--muted);
+        padding: 0 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Solution Explorer</h1>
+      <button id="refresh" title="Refresh Solution Explorer" aria-label="Refresh Solution Explorer">↻</button>
+    </header>
+    <select id="solution" aria-label="Choose a solution" hidden></select>
+    <p id="message" role="status"></p>
+    <div id="tree" role="tree" aria-label="Solution Explorer"></div>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,148 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+
+test('packaged editor handles Orca document changes, read-only tabs and keyboard navigation', async (t) => {
+  const browser = await chromium.launch({ headless: true })
+  t.after(() => browser.close())
+  const context = await browser.newContext()
+  context.setDefaultTimeout(6000)
+  const origin = 'http://orca-editor.test'
+  for (const [url, type, file] of [
+    ['/', 'text/html', 'index.html'],
+    ['/bundle.js', 'text/javascript', 'bundle.js'],
+  ]) {
+    const body = await readFile(new URL('../dist/csharp/editor/' + file, import.meta.url))
+    await context.route(origin + url, (route) => route.fulfill({ contentType: type, body }))
+  }
+  const pages = new Map(),
+    pending = new Map(),
+    synced = new Map()
+  const files = {
+    'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
+    'Target.cs': 'class Target { public static int Value; }\r\n',
+  }
+  const range = { start: { line: 0, character: 33 }, end: { line: 0, character: 38 } }
+  async function tab(file) {
+    const page = await context.newPage()
+    pages.set(file, page)
+    await page.exposeFunction('worker', async (name, input) => {
+      switch (name) {
+        case 'files':
+          return {
+            workspace: 'Fixture',
+            suggested: [...pending.keys()],
+            files: Object.keys(files).map((path) => ({ path, matches: path === file })),
+          }
+        case 'targets':
+          return ['Greetings.slnx']
+        case 'bind': {
+          const range = pending.get(file)
+          pending.delete(file)
+          return { workspaceId: 'fixture', range }
+        }
+        case 'sync':
+          synced.set(file, input.text)
+          return null
+        case 'feature':
+          if (input.method === 'definition')
+            return [{ path: 'Target.cs', range, preview: files['Target.cs'] }]
+          if (input.method === 'references') throw Error('Request timed out')
+          if (input.method === 'diagnostic') return { items: [] }
+          return null
+        case 'open': {
+          const dest = pages.get(input.path)
+          if (dest) await dest.evaluate((range) => window.events.reveal({ range }), input.range)
+          else {
+            pending.set(input.path, input.range)
+            await tab(input.path)
+          }
+          return null
+        }
+      }
+    })
+    await page.addInitScript((text) => {
+      window.events = {}
+      window.edits = []
+      window.session = {
+        value: text,
+        readOnly: false,
+        change(value) {
+          this.value = value
+          window.edits.push(value)
+        },
+        onReplace(fn) {
+          window.replace = (value, readOnly) => {
+            this.value = value
+            this.readOnly = readOnly
+            fn(value)
+          }
+        },
+        dispose() {},
+      }
+      window.orca = {
+        document: { session: async () => window.session },
+        plugin: {
+          request: async (name, input) =>
+            name === 'lease' ? new Promise(() => {}) : { value: await window.worker(name, input) },
+          on: (event, fn) => {
+            window.events[event] = fn
+          },
+        },
+      }
+    }, files[file])
+    await page.goto(origin)
+    await page.locator('.cm-content').waitFor()
+    return page
+  }
+  async function connect(page, file) {
+    await page.getByRole('button', { name: 'Connect this file' }).click()
+    await page.getByRole('button', { name: new RegExp('^' + file.replace('.', '\\.')) }).click()
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#crumbs').title.endsWith('Greetings.slnx') &&
+        !document.querySelector('#status').textContent,
+    )
+  }
+  const caller = await tab('Caller.cs')
+  await connect(caller, 'Caller.cs')
+  const editor = caller.locator('.cm-content')
+  await editor.press('Home')
+  await editor.press(process.platform === 'darwin' ? 'Meta+/' : 'Control+/')
+  await caller.waitForFunction(() => window.session.value.startsWith('//'))
+  assert.ok((await caller.evaluate(() => window.session.value)).endsWith('\r\n'))
+  await editor.press(process.platform === 'darwin' ? 'Meta+/' : 'Control+/')
+  await editor.press('End')
+  await editor.press('(')
+  await caller.waitForFunction(() => window.session.value.includes('()\r\n'))
+  await caller.evaluate(() => window.replace('external source\n', true))
+  await editor.press('X')
+  assert.equal(await caller.evaluate(() => window.session.value), 'external source\n')
+  assert.equal(await editor.getAttribute('contenteditable'), 'false')
+  await caller.evaluate((text) => window.replace(text, false), files['Caller.cs'])
+  await editor.press('F12')
+  await caller.waitForFunction(() => !document.querySelector('#picker').open)
+  await t.test('new target confirms its path and selects the symbol', async () => {
+    for (let i = 0; i < 100 && !pages.has('Target.cs'); i++)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    const target = pages.get('Target.cs')
+    assert.ok(target)
+    await connect(target, 'Target.cs')
+    await target.waitForFunction(() => getSelection().toString() === 'Value')
+  })
+  const target = pages.get('Target.cs')
+  await target.locator('.cm-content').press('Home')
+  await editor.press('F12')
+  await target.waitForFunction(() => getSelection().toString() === 'Value')
+  assert.ok(synced.get('Caller.cs').includes('Target.Value'))
+  await editor.press('Shift+F12')
+  await caller.getByRole('status').filter({ hasText: 'Request timed out' }).waitFor()
+  assert.equal(await caller.locator('#recover').isVisible(), false)
+  await caller.evaluate(() =>
+    window.events.disconnected({
+      reason: 'Run "dotnet tool restore" to make the "csharp-ls" command available.',
+    }),
+  )
+  assert.equal(await caller.getByRole('button', { name: 'Restore Roslyn' }).isVisible(), true)
+})

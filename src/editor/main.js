@@ -1,0 +1,636 @@
+import { basicSetup } from 'codemirror'
+import { EditorState, Compartment, Prec, Transaction } from '@codemirror/state'
+import { EditorView, keymap, hoverTooltip, hasHoverTooltips, closeHoverTooltips } from '@codemirror/view'
+import { toggleLineComment, toggleBlockComment } from '@codemirror/commands'
+import { autocompletion, startCompletion, snippet } from '@codemirror/autocomplete'
+import { setDiagnostics } from '@codemirror/lint'
+import { HighlightStyle, syntaxHighlighting, indentUnit } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
+import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
+
+import { fileHint } from '../file-hint.mjs'
+import { peekField, showPeek, closePeek } from './peek.js'
+import { setSignature, signatureField, signatureTip } from './signature.js'
+
+const $ = (id) => document.getElementById(id)
+const status = (message) => {
+  $('status').title = $('status').textContent = message
+}
+const showError = (error) => status(error.message || String(error))
+const run =
+  (fn) =>
+  (...args) =>
+    Promise.resolve()
+      .then(() => fn(...args))
+      .catch(showError)
+async function call(name, input, options) {
+  const reply = await orca.plugin.request(name, input, { timeoutMs: 120000, ...options })
+  if (reply.error) throw Error(reply.error)
+  return reply.value
+}
+const at = (doc, pos) => {
+  const line = doc.lineAt(pos)
+  return { line: line.number - 1, character: pos - line.from }
+}
+const offset = (doc, pos) => {
+  const line = doc.line(Math.min(doc.lines, Math.max(1, pos.line + 1)))
+  return line.from + Math.min(line.length, Math.max(0, pos.character))
+}
+const content = (value) =>
+  (typeof value === 'string' ? value : value?.value || '').replace(/^```[^\n]*\n|^```\s*$/gm, '').trim()
+let view,
+  session,
+  diskHint,
+  bound,
+  revision = 0,
+  sent = -1,
+  syncing,
+  diagTimer,
+  sigTimer,
+  replacing = false,
+  lease,
+  popupVersion = 0
+let eol = '\n',
+  searchVersion = 0
+const colors = HighlightStyle.define([
+  {
+    tag: [tags.keyword, tags.modifier, tags.standard(tags.typeName), tags.bool, tags.null],
+    color: 'var(--keyword)',
+  },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--type)' },
+  { tag: tags.controlKeyword, color: 'var(--control)' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--function)' },
+  { tag: [tags.string, tags.character, tags.regexp], color: 'var(--string)' },
+  { tag: tags.number, color: 'var(--number)' },
+  { tag: tags.comment, color: 'var(--comment)' },
+  { tag: [tags.meta, tags.processingInstruction], color: 'var(--keyword)' },
+])
+const access = new Compartment()
+const writable = () => [EditorState.readOnly.of(session.readOnly), EditorView.editable.of(!session.readOnly)]
+function reveal(range) {
+  if (!range) return
+  const doc = view.state.doc
+  view.dispatch({
+    selection: { anchor: offset(doc, range.start), head: offset(doc, range.end) },
+    scrollIntoView: true,
+  })
+  view.focus()
+}
+async function sync() {
+  if (!bound) return
+  if (syncing) return syncing
+  syncing = (async () => {
+    while (bound && sent !== revision) {
+      const current = revision
+      const text = view.state.doc.toString()
+      const size = 24000
+      for (let i = 0; i < Math.max(1, text.length); i += size)
+        await call('sync', {
+          revision: current,
+          text: text.slice(i, i + size),
+          part: i / size,
+          last: i + size >= text.length,
+        })
+      sent = current
+    }
+  })()
+  try {
+    await syncing
+  } finally {
+    syncing = null
+  }
+}
+function recover(error) {
+  if (!bound) return
+  showError(error)
+  $('connect').hidden = false
+  $('connect').textContent = 'Reconnect'
+}
+async function feature(method, params = {}, signal) {
+  if (!bound) return null
+  const current = revision
+  try {
+    const binding = bound
+    await sync()
+    if (binding !== bound || revision !== current) return null
+    const result = await call('feature', { method, params, revision: current }, { signal })
+    if (binding !== bound || revision !== current) return null
+    if (!result?.transfer) return result
+    let json = ''
+    while (json.length < result.length) {
+      const part = await call(
+        'resultPart',
+        { method, token: result.transfer, offset: json.length },
+        { signal },
+      )
+      if (!part || binding !== bound || revision !== current) return null
+      json += part
+    }
+    return JSON.parse(json)
+  } catch (e) {
+    if (!signal?.aborted) showError(e)
+    return null
+  }
+}
+function diagnostics(delay = 350) {
+  clearTimeout(diagTimer)
+  if (!bound) return
+  diagTimer = setTimeout(
+    run(async () => {
+      const report = await feature('diagnostic')
+      if (!report?.items) return
+      const doc = view.state.doc
+      view.dispatch(
+        setDiagnostics(
+          view.state,
+          report.items.map((d) => ({
+            from: offset(doc, d.range.start),
+            to: offset(doc, d.range.end),
+            severity: ['info', 'error', 'warning', 'info', 'hint'][d.severity] || 'info',
+            message: d.message,
+            source: String(d.code || 'Roslyn'),
+          })),
+        ),
+      )
+    }),
+    delay,
+  )
+}
+function editOf(doc, edit) {
+  const range = edit.range || edit.replace || edit.insert
+  return { from: offset(doc, range.start), to: offset(doc, range.end), insert: edit.newText }
+}
+const completionTypes = {
+  2: 'method',
+  3: 'function',
+  4: 'class',
+  6: 'variable',
+  7: 'class',
+  8: 'interface',
+  9: 'namespace',
+  10: 'property',
+  5: 'field',
+  13: 'enum',
+  14: 'keyword',
+  20: 'enum',
+  21: 'constant',
+  22: 'type',
+  25: 'type',
+}
+async function complete(ctx) {
+  if (session.readOnly || !bound) return null
+  const word = ctx.matchBefore(/[\w@]*/)
+  const member = ctx.pos > 0 && ctx.state.doc.sliceString(ctx.pos - 1, ctx.pos) === '.'
+  if (!ctx.explicit && !member && !word?.text) return null
+  const abort = new AbortController()
+  ctx.addEventListener('abort', () => abort.abort(), { onDocChange: true })
+  const items = await feature('completion', { position: at(ctx.state.doc, ctx.pos) }, abort.signal)
+  if (!items?.length || ctx.aborted) return null
+  return {
+    from: word?.from ?? ctx.pos,
+    options: items.map((item) => ({
+      label: item.label,
+      type: completionTypes[item.kind],
+      detail:
+        item.detail ||
+        item.labelDetails?.detail ||
+        item.labelDetails?.description ||
+        completionTypes[item.kind],
+      info:
+        item.resolve &&
+        (async () => {
+          const resolved = await call('completionInfo', item.resolve)
+          if (!resolved) return null
+          const docs = content(resolved.documentation)
+          const text = [resolved.detail, docs].filter(Boolean).join('\n')
+          return text ? document.createTextNode(text) : null
+        }),
+      apply(v, _, from, to) {
+        const doc = v.state.doc
+        const edit = item.textEdit
+          ? editOf(doc, item.textEdit)
+          : { from, to, insert: item.insertText || item.label }
+        if (item.insertTextFormat === 2) {
+          snippet(edit.insert)(v, null, edit.from, edit.to)
+          return
+        }
+        const changes = v.state.changes(
+          [edit, ...(item.additionalTextEdits || []).map((e) => editOf(doc, e))].sort(
+            (a, b) => a.from - b.from,
+          ),
+        )
+        v.dispatch({
+          changes,
+          selection: { anchor: changes.mapPos(edit.from, -1) + edit.insert.length },
+          userEvent: 'input.complete',
+        })
+      },
+    })),
+  }
+}
+function picker(title, rows, choose, search) {
+  const dlg = $('picker'),
+    input = $('query')
+  ++searchVersion
+  $('heading').textContent = title
+  input.hidden = !search
+  input.value = ''
+  const paint = (items) => {
+    $('items').replaceChildren()
+    if (!items.length) $('items').textContent = 'No matches'
+    for (const row of items) {
+      const btn = document.createElement('button')
+      btn.textContent = row.label
+      btn.onclick = run(async () => {
+        dlg.close()
+        await choose(row)
+      })
+      $('items').append(btn)
+    }
+  }
+  input.oninput = run(async () => {
+    const request = ++searchVersion
+    const items = await search(input.value)
+    if (request === searchVersion && dlg.open) paint(items)
+  })
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      $('items').querySelector('button')?.focus()
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      $('items').querySelector('button')?.click()
+    }
+  }
+  $('items').onkeydown = (e) => {
+    const next =
+      e.key === 'ArrowDown'
+        ? e.target.nextElementSibling
+        : e.key === 'ArrowUp'
+          ? e.target.previousElementSibling
+          : null
+    if (next) {
+      e.preventDefault()
+      next.focus()
+    }
+  }
+  paint(rows)
+  if (!dlg.open) dlg.showModal()
+  ;(search ? input : $('items').firstElementChild || $('dismiss')).focus()
+}
+async function connect() {
+  const list = (query, reset) => call('files', { ...diskHint, query, reset })
+  const rows = ({ files, suggested }) =>
+    files.map((file) => ({
+      path: file.path,
+      label:
+        file.path +
+        (file.matches ? ' · matching text' : suggested.includes(file.path) ? ' · recently opened' : ''),
+    }))
+  const result = await list('', true)
+  picker(
+    'Connect this file · ' + result.workspace,
+    rows(result),
+    async (file) => {
+      if (/\.csx$/i.test(file.path)) {
+        await detach()
+        status('C# script · standalone editing')
+        return
+      }
+      const choices = await call('targets', { path: file.path })
+      if (!choices.length) {
+        await detach()
+        status('No C# project contains ' + file.path)
+        return
+      }
+      const bind = async (target) => {
+        if (syncing) await syncing.catch(() => {})
+        const response = await call('bind', { target })
+        bound = { path: file.path, target }
+        beginLease()
+        sent = -1
+        $('recover').hidden = true
+        $('connect').hidden = true
+        const parts = [
+          response.project
+            ?.split(/[\\/]/)
+            .pop()
+            .replace(/\.csproj$/i, '') || target,
+          ...(response.display || file.path).split(/[\\/]/),
+        ]
+        $('crumbs').replaceChildren(
+          ...parts.map((part) => {
+            const span = document.createElement('span')
+            span.title = span.textContent = part
+            return span
+          }),
+        )
+        $('crumbs').title = file.path + ' · ' + target
+        reveal(response.range)
+        status('Loading ' + target)
+        try {
+          await sync()
+          status('')
+          diagnostics(0)
+          view.focus()
+        } catch (e) {
+          recover(e)
+        }
+      }
+      if (choices.length === 1) return bind(choices[0])
+      picker(
+        'Choose a solution or project',
+        choices.map((label) => ({ label })),
+        (row) => bind(row.label),
+      )
+    },
+    async (q) => rows(await list(q, false)),
+  )
+}
+async function detach() {
+  bound = null
+  lease?.abort()
+  if (syncing) await syncing.catch(() => {})
+  await call('close')
+  view.dispatch(setDiagnostics(view.state, []))
+  $('crumbs').replaceChildren()
+  $('connect').hidden = false
+  $('connect').textContent = 'Connect this file'
+  $('recover').hidden = true
+}
+function beginLease() {
+  lease?.abort()
+  const controller = (lease = new AbortController())
+  ;(async () => {
+    while (!controller.signal.aborted && bound) {
+      try {
+        await call('lease', {}, { signal: controller.signal, timeoutMs: 55000 })
+      } catch (e) {
+        if (!controller.signal.aborted) showError(e)
+        break
+      }
+    }
+  })()
+}
+async function navigate(method, label) {
+  if (!bound) return connect()
+  const position = at(view.state.doc, view.state.selection.main.head)
+  const results = await feature(method, {
+    position,
+    ...(method === 'references' ? { context: { includeDeclaration: true } } : {}),
+  })
+  if (!results) return
+  const open = (item) =>
+    item.path === bound.path ? reveal(item.range) : call('open', { path: item.path, range: item.range })
+  if (results.length === 1 && method !== 'references') return open(results[0])
+  showPeek(
+    view,
+    'Peek ' + label,
+    results,
+    run(async (row) => {
+      closePeek(view)
+      await open(row)
+    }),
+  )
+}
+async function format() {
+  if (session.readOnly) return
+  if (!bound) return connect()
+  const edits = await feature('formatting', { options: { tabSize: 4, insertSpaces: true } })
+  if (edits?.length)
+    view.dispatch({
+      changes: edits.map((e) => editOf(view.state.doc, e)).sort((a, b) => a.from - b.from),
+      userEvent: 'input.format',
+    })
+}
+async function signature() {
+  const version = ++popupVersion
+  const pos = view.state.selection.main.head
+  const result = await feature('signatureHelp', { position: at(view.state.doc, pos) })
+  if (view.state.selection.main.head !== pos || version !== popupVersion) return
+  view.dispatch({ effects: setSignature.of(signatureTip(pos, result)) })
+}
+const actions = [
+  ['Go to Definition', () => navigate('definition', 'Definitions')],
+  ['Go to Implementation', () => navigate('implementation', 'Implementations')],
+  ['Find References', () => navigate('references', 'References')],
+  ['Show Signature', signature],
+  ['Format Document', format],
+  ['Toggle Line Comment', () => !session.readOnly && toggleLineComment(view)],
+  ['Toggle Block Comment', () => !session.readOnly && toggleBlockComment(view)],
+]
+function hideMenu() {
+  $('commands').hidden = true
+  $('actions').setAttribute('aria-expanded', 'false')
+}
+function menu(x, y) {
+  const box = $('commands')
+  box.replaceChildren()
+  for (const [label, fn] of [
+    ...actions,
+    [bound ? 'Change connected file…' : 'Connect this file…', connect],
+  ]) {
+    const button = document.createElement('button')
+    button.setAttribute('role', 'menuitem')
+    button.textContent = label
+    button.onclick = run(async () => {
+      hideMenu()
+      view.focus()
+      await fn()
+    })
+    box.append(button)
+  }
+  box.hidden = false
+  $('actions').setAttribute('aria-expanded', 'true')
+  box.style.left = Math.max(0, Math.min(x, innerWidth - box.offsetWidth)) + 'px'
+  box.style.top = Math.max(0, Math.min(y, innerHeight - box.offsetHeight)) + 'px'
+  box.firstChild.focus()
+}
+const wrap = new Compartment()
+function typography(settings) {
+  const style = document.documentElement.style
+  style.setProperty('--mono', settings.cssFontFamily || settings.fontFamily)
+  style.setProperty('--size', settings.fontSize + 'px')
+  style.setProperty('--weight', settings.fontWeight)
+  style.setProperty(
+    '--leading',
+    settings.lineHeight > 4 ? settings.lineHeight + 'px' : String(settings.lineHeight || 1.55),
+  )
+  style.setProperty('--ligatures', settings.fontLigatures ? 'normal' : 'none')
+  view.dispatch({ effects: wrap.reconfigure(settings.wordWrap === 'on' ? EditorView.lineWrapping : []) })
+  view.requestMeasure()
+}
+const shortcut = (key, fn) => ({
+  key,
+  run() {
+    run(fn)()
+    return true
+  },
+})
+async function start() {
+  session = await orca.document.session()
+  diskHint = fileHint(session.value)
+  eol = session.value.includes('\r\n') ? '\r\n' : '\n'
+  view = new EditorView({
+    parent: $('editor'),
+    state: EditorState.create({
+      doc: session.value,
+      extensions: [
+        basicSetup,
+        wrap.of([]),
+        signatureField,
+        peekField,
+        syntaxHighlighting(colors),
+        indentUnit.of('    '),
+        csharpLanguage,
+        access.of(writable()),
+        autocompletion({ override: [complete] }),
+        Prec.highest(
+          keymap.of([
+            {
+              key: 'Escape',
+              run(v) {
+                clearTimeout(sigTimer)
+                popupVersion++
+                if (!v.state.field(signatureField) && !hasHoverTooltips(v.state)) return false
+                v.dispatch({ effects: [setSignature.of(null), closeHoverTooltips] })
+                return true
+              },
+            },
+            shortcut('F12', actions[0][1]),
+            shortcut('Mod-F12', actions[1][1]),
+            shortcut('Shift-F12', actions[2][1]),
+            shortcut('Mod-Shift-Space', signature),
+            shortcut('Shift-Alt-f', format),
+            { key: 'Ctrl-Space', run: startCompletion },
+          ]),
+        ),
+        EditorView.domEventHandlers({
+          contextmenu(e, v) {
+            e.preventDefault()
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
+            if (pos !== null) v.dispatch({ selection: { anchor: pos } })
+            menu(e.clientX, e.clientY)
+            return true
+          },
+        }),
+        hoverTooltip(async (v, pos) => {
+          const doc = v.state.doc
+          const data = await feature('hover', { position: at(doc, pos) })
+          if (!data || doc !== v.state.doc) return null
+          const message = [data.contents].flat().map(content).join('\n')
+          if (!message) return null
+          return {
+            pos,
+            create() {
+              const dom = document.createElement('div')
+              dom.textContent = message
+              return { dom }
+            },
+          }
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.selectionSet || update.docChanged) {
+            clearTimeout(sigTimer)
+            popupVersion++
+          }
+          if (!update.docChanged) return
+          revision++
+          if (!replacing) session.change(update.state.doc.sliceString(0, update.state.doc.length, eol))
+          if (bound) {
+            sync().catch(showError)
+            diagnostics()
+            clearTimeout(sigTimer)
+            const head = update.state.selection.main.head
+            if (head && /[(,]/.test(update.state.doc.sliceString(head - 1, head)))
+              sigTimer = setTimeout(run(signature), 120)
+          }
+        }),
+      ],
+    }),
+  })
+  session.onReplace((value) => {
+    diskHint = fileHint(value)
+    replacing = true
+    try {
+      eol = value.includes('\r\n') ? '\r\n' : '\n'
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: value },
+        effects: access.reconfigure(writable()),
+        annotations: Transaction.addToHistory.of(false),
+      })
+    } finally {
+      replacing = false
+    }
+  })
+  $('connect').onclick = run(connect)
+  if (orca.host?.has('editor.readTypography')) {
+    let changed = false
+    orca.on('editor.typography.changed', (settings) => {
+      changed = true
+      typography(settings)
+    })
+    orca.host
+      .call('editor.readTypography')
+      .then((settings) => {
+        if (!changed) typography(settings)
+      })
+      .catch(showError)
+  }
+  $('actions').onclick = () => {
+    if (!$('commands').hidden) return hideMenu()
+    const rect = $('actions').getBoundingClientRect()
+    menu(rect.right, rect.bottom)
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('#commands,#actions')) hideMenu()
+  })
+  $('commands').onfocusout = (e) => {
+    if (!$('commands').contains(e.relatedTarget)) hideMenu()
+  }
+  $('commands').onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      hideMenu()
+      $('actions').focus()
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const next =
+        e.key === 'ArrowDown'
+          ? e.target.nextElementSibling || $('commands').firstChild
+          : e.target.previousElementSibling || $('commands').lastChild
+      next.focus()
+    }
+  }
+  $('dismiss').onclick = () => $('picker').close()
+  $('recover').onclick = run(async () => {
+    await call('restore')
+    sent = -1
+    await sync()
+    $('recover').hidden = true
+    $('connect').hidden = true
+    status('')
+    diagnostics(0)
+  })
+  orca.plugin.on('reveal', (p) => reveal(p.range))
+  orca.plugin.on('refresh', () => diagnostics())
+  orca.plugin.on('disconnected', ({ reason }) => {
+    if (!bound) return
+    sent = -1
+    $('recover').hidden = !reason?.includes('dotnet tool restore')
+    recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))
+  })
+  window.addEventListener(
+    'pagehide',
+    () => {
+      bound = null
+      lease?.abort()
+      call('close').catch(() => {})
+      session.dispose()
+    },
+    { once: true },
+  )
+}
+start().catch(showError)

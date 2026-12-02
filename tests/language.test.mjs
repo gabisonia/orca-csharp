@@ -1,0 +1,261 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, realpath, mkdtemp, writeFile, mkdir, symlink, cp, rm } from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Roslyn, createWorker } from '../dist/csharp/worker.mjs'
+import {
+  indexWorkspace,
+  candidates,
+  resolveFile,
+  dotnet,
+  run,
+  projectTargets,
+  solutionProjects,
+  compileItems,
+} from '../src/worker/workspace.mjs'
+
+import { fileHint } from '../src/file-hint.mjs'
+
+const fixture = fileURLToPath(new URL('./fixture/', import.meta.url))
+const server = fileURLToPath(new URL('../server/', import.meta.url))
+async function temporary(t) {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-csharp-')))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  return dir
+}
+test('search preserves ambiguous matches and excludes generated files and escaping symlinks', async (t) => {
+  const dir = await temporary(t)
+  for (const name of ['One', 'Two', 'obj']) {
+    await mkdir(path.join(dir, name))
+    await writeFile(path.join(dir, name, 'Same.cs'), 'class A {}\r\n')
+  }
+  await symlink(path.join(fixture, 'Core/IGreeting.cs'), path.join(dir, 'Outside.cs'))
+  const index = await indexWorkspace(dir)
+  const rows = await candidates(dir, index, {
+    ...fileHint('class A {}\n'),
+    query: 'same',
+  })
+  assert.deepEqual(rows, [
+    { path: 'One/Same.cs', matches: true },
+    { path: 'Two/Same.cs', matches: true },
+  ])
+  await assert.rejects(resolveFile(dir, 'Outside.cs', /\.cs$/i))
+})
+test('solution membership, logical links and exclusions come from evaluated projects', async (t) => {
+  const root = await temporary(t)
+  await cp(fixture, root, { recursive: true, filter: (f) => !['bin', 'obj'].includes(path.basename(f)) })
+  await writeFile(
+    path.join(root, 'CoreOnly.slnx'),
+    '<Solution><Project Path="Core/Core.csproj" /></Solution>',
+  )
+  await writeFile(path.join(root, 'Shared.cs'), 'class Shared {}')
+  await writeFile(path.join(root, 'App/Omitted.cs'), 'class Omitted {}')
+  const project = path.join(root, 'App/App.csproj')
+  await writeFile(
+    project,
+    (await readFile(project, 'utf8')).replace(
+      '</Project>',
+      '<ItemGroup><Compile Include="../Shared.cs" Link="Logical/Shared.cs" /><Compile Remove="Omitted.cs" /></ItemGroup></Project>',
+    ),
+  )
+  const index = await indexWorkspace(root)
+  assert.deepEqual(await solutionProjects(root, index, 'CoreOnly.slnx'), ['Core/Core.csproj'])
+  const items = await compileItems(root, 'App/App.csproj')
+  assert.deepEqual(
+    items.map((i) => i.display),
+    ['Caller.cs', 'Logical/Shared.cs'],
+  )
+  assert.deepEqual(items[1].path, 'Shared.cs')
+  assert.deepEqual(
+    [...(await projectTargets(root, index, 'Shared.cs'))],
+    [['Greetings.slnx', { project: 'App/App.csproj', display: 'Logical/Shared.cs' }]],
+  )
+  assert.equal((await projectTargets(root, index, 'App/Omitted.cs')).size, 0)
+  assert.equal((await projectTargets(root, index, 'Core/IGreeting.cs')).size, 2)
+  await run(dotnet(), ['new', 'sln', '--format', 'sln', '--name', 'Legacy'], { cwd: root })
+  await run(dotnet(), ['sln', 'Legacy.sln', 'add', 'Core/Core.csproj'], { cwd: root })
+  assert.deepEqual(await solutionProjects(root, await indexWorkspace(root), 'Legacy.sln'), [
+    'Core/Core.csproj',
+  ])
+})
+test('connecting tabs out of order keeps their file and selected solution', async (t) => {
+  const root = await temporary(t)
+  await cp(fixture, root, { recursive: true, filter: (f) => !['bin', 'obj'].includes(path.basename(f)) })
+  await writeFile(path.join(root, 'Other.slnx'), '<Solution><Project Path="Core/Core.csproj" /></Solution>')
+  const handlers = new Map()
+  const stop = createWorker(
+    {
+      panels: { handle: (name, fn) => handlers.set(name, fn) },
+      host: {
+        call: async (method) => {
+          if (method === 'workspace.readContext') return { workspaceId: 'ws' }
+          if (method === 'workspace.list') return { workspaces: [{ id: 'ws', name: 'Test', path: root }] }
+          if (method === 'editor.open') return { opened: true }
+          throw Error(method)
+        },
+      },
+    },
+    server,
+  )
+  t.after(stop)
+  async function call(id, name, input) {
+    const reply = await handlers.get(name)(input, { panel: { id } })
+    assert.equal(reply.error, undefined)
+    return reply.value
+  }
+  await call('tree', 'solutions', { solution: 'Other.slnx', workspaceId: 'ws' })
+  const project = { workspaceId: 'ws', project: 'Core/Core.csproj' }
+  const first = 'Core/IGreeting.cs'
+  const second = 'Core/Greetings.cs'
+  for (const file of [first, second]) await call('tree', 'openSource', { ...project, path: file })
+  for (const file of [first, second]) {
+    const hint = fileHint(await readFile(path.join(root, file), 'utf8'))
+    const { files } = await call(file, 'files', { reset: true, ...hint })
+    assert.deepEqual(files[0], { path: file, matches: true })
+    assert.deepEqual(await call(file, 'targets', { path: file }), ['Other.slnx'])
+  }
+})
+test(
+  'real Roslyn provides solution-aware editing and exact navigation for Orca tabs',
+  { timeout: 110000 },
+  async (t) => {
+    const root = await temporary(t)
+    await cp(fixture, root, { recursive: true, filter: (f) => !['bin', 'obj'].includes(path.basename(f)) })
+    await run(dotnet(), ['restore', path.join(root, 'Greetings.slnx')], { cwd: root })
+    const handlers = new Map(),
+      posts = [],
+      opened = []
+    let runningServer
+    const stop = createWorker(
+      {
+        log: () => {},
+        panels: {
+          handle: (name, fn) => handlers.set(name, fn),
+          post: (event, data, options) => posts.push({ event, data, ...options }),
+        },
+        host: {
+          call: async (name, params) => {
+            if (name === 'workspace.readContext') return { workspaceId: 'local-test' }
+            if (name === 'workspace.list')
+              return { workspaces: [{ id: 'local-test', name: 'Fixture', path: root, hostId: 'local' }] }
+            if (name === 'editor.open') {
+              opened.push(params)
+              return { opened: true }
+            }
+            throw Error(name)
+          },
+        },
+      },
+      server,
+      (options) => (runningServer = new Roslyn(options)),
+    )
+    t.after(stop)
+    const call = async (id, name, input = {}) => {
+      const result = await handlers.get(name)(input, { panel: { id }, signal: AbortSignal.timeout(24000) })
+      assert.equal(result.error, undefined, result.error)
+      assert.deepEqual(result, JSON.parse(JSON.stringify(result)), 'Orca requires JSON-safe replies')
+      return result.value
+    }
+    const texts = {},
+      revisions = {}
+    const sync = async (id, text) => {
+      texts[id] = text
+      await call(id, 'sync', {
+        revision: (revisions[id] = (revisions[id] ?? 0) + 1),
+        text,
+        part: 0,
+        last: true,
+      })
+    }
+    const bind = async (id, file) => {
+      const index = await call(id, 'files', { reset: true, query: file })
+      assert.ok(index.files.some((r) => r.path === file))
+      assert.deepEqual(await call(id, 'targets', { path: file }), ['Greetings.slnx'])
+      const binding = await call(id, 'bind', { target: 'Greetings.slnx' })
+      await sync(id, await readFile(path.join(root, file), 'utf8'))
+      return binding.range
+    }
+    const feature = (id, method, params) => call(id, 'feature', { method, params, revision: revisions[id] })
+    const explorer = await call('tree', 'solutions')
+    assert.deepEqual(explorer.projects, ['App/App.csproj', 'Core/Core.csproj'])
+    assert.equal(explorer.solution, 'Greetings.slnx')
+    const project = { workspaceId: explorer.workspaceId, project: explorer.projects[0] }
+    const contents = await call('tree', 'projectFiles', project)
+    assert.equal(contents.items[0].display, 'Caller.cs')
+    await call('tree', 'openSource', { ...project, path: contents.items[0].path })
+    assert.equal(opened.shift().path, 'App/Caller.cs')
+    assert.deepEqual((await call('caller', 'files', { reset: true })).suggested, ['App/Caller.cs'])
+    await bind('caller', 'App/Caller.cs')
+    const original = texts.caller
+    const position = { line: 4, character: original.split('\n')[4].indexOf('Greet("') + 2 }
+    let definition
+    for (let i = 0; i < 30; i++) {
+      definition = await feature('caller', 'definition', { position })
+      if (definition?.length) break
+      await delay(300)
+    }
+    assert.equal(definition[0]?.path, 'Core/IGreeting.cs')
+    assert.equal(definition[0].range.start.line, 5)
+    await call('caller', 'open', definition[0])
+    assert.equal(opened[0].path, 'Core/IGreeting.cs')
+    await bind('unrelated', 'Core/Greetings.cs')
+    assert.deepEqual(await bind('interface', 'Core/IGreeting.cs'), definition[0].range)
+    await call('caller', 'open', definition[0])
+    assert.deepEqual(
+      posts.find((p) => p.event === 'reveal'),
+      { event: 'reveal', panel: 'interface', data: { range: definition[0].range } },
+    )
+    const impl = await feature('caller', 'implementation', { position })
+    assert.deepEqual(impl.map((x) => [x.path, x.range.start.line]).sort(), [
+      ['Core/Greetings.cs', 4],
+      ['Core/Greetings.cs', 9],
+    ])
+    const refs = await feature('caller', 'references', { position, context: { includeDeclaration: true } })
+    assert.ok(refs.some((r) => r.path === 'App/Caller.cs' && r.range.start.line === 4))
+    assert.ok(refs.some((r) => r.path === 'Core/IGreeting.cs'))
+    assert.match(JSON.stringify(await feature('caller', 'hover', { position })), /Greet/)
+    const argument = { line: 4, character: original.split('\n')[4].indexOf('"Orca"') }
+    assert.match(
+      JSON.stringify(await feature('caller', 'signatureHelp', { position: argument })),
+      /string name/,
+    )
+    await sync(
+      'interface',
+      texts.interface.replace('string Greet', 'string UnsavedGreeting();\n    string Greet'),
+    )
+    const member = {
+      line: 4,
+      character: original.split('\n')[4].indexOf('service.Greet') + 'service.'.length,
+    }
+    const completions = await feature('caller', 'completion', { position: member })
+    assert.ok(completions.some((c) => c.label === 'UnsavedGreeting'))
+    const previous = runningServer
+    previous.child.kill()
+    for (let i = 0; i < 100 && !previous.closed; i++) await delay(25)
+    assert.ok(posts.some((p) => p.event === 'disconnected'))
+    let recovered = []
+    for (let i = 0; i < 30 && !recovered.some((c) => c.label === 'UnsavedGreeting'); i++) {
+      recovered = await feature('caller', 'completion', { position: member })
+      if (!recovered.some((c) => c.label === 'UnsavedGreeting')) await delay(200)
+    }
+    assert.ok(
+      recovered.some((c) => c.label === 'UnsavedGreeting'),
+      'restored unsaved member after server restart',
+    )
+    await sync('caller', original.replace('service.Greet("Orca")', '42'))
+    const errors = await feature('caller', 'diagnostic', {})
+    assert.ok(errors.items.some((d) => d.code === 'CS0029'))
+    await sync('caller', original)
+    assert.ok(!(await feature('caller', 'diagnostic', {})).items.some((d) => d.code === 'CS0029'))
+    await sync('caller', original.replace(' => ', '    =>     '))
+    assert.ok((await feature('caller', 'formatting', { options: { tabSize: 4, insertSpaces: true } })).length)
+    assert.equal(
+      await call('caller', 'feature', { method: 'hover', revision: 0, params: { position } }),
+      null,
+    )
+    assert.equal(await readFile(path.join(root, 'App/Caller.cs'), 'utf8'), original)
+  },
+)

@@ -1,0 +1,145 @@
+import { readdir, realpath, readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { fileHint } from '../file-hint.mjs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { existsSync } from 'node:fs'
+
+export const run = promisify(execFile)
+const ignored = new Set(['.git', '.vs', '.idea', '.orca', 'bin', 'obj', 'node_modules', 'packages'])
+
+export function dotnet() {
+  const exe = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'
+  const dirs = [
+    ...(process.env.PATH || '').split(path.delimiter),
+    process.env.DOTNET_ROOT,
+    '/opt/homebrew/bin',
+    '/usr/local/share/dotnet',
+    '/usr/share/dotnet',
+    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'dotnet'),
+  ]
+  return (
+    dirs
+      .filter(Boolean)
+      .map((dir) => path.join(dir, exe))
+      .find((file) => path.isAbsolute(file) && existsSync(file)) || exe
+  )
+}
+
+export function inside(root, file) {
+  const rel = path.relative(root, file)
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
+}
+
+export async function resolveFile(root, relative, extension) {
+  if (typeof relative !== 'string' || path.isAbsolute(relative) || !extension.test(relative))
+    throw Error('Choose a workspace file.')
+  const file = await realpath(path.resolve(root, relative))
+  if (!inside(root, file) || !(await stat(file)).isFile()) throw Error('Choose a file inside this workspace.')
+  return file
+}
+
+export async function indexWorkspace(root, includeSources = true) {
+  const files = [],
+    projects = [],
+    solutions = []
+  async function visit(dir) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name)
+      if (entry.isDirectory() && !ignored.has(entry.name)) await visit(file)
+      else if (entry.isFile()) {
+        const rel = path.relative(root, file)
+        if (includeSources && /\.csx?$/i.test(file)) files.push(rel)
+        else if (/\.csproj$/i.test(file)) projects.push(rel)
+        else if (/\.slnx?$/i.test(file)) solutions.push(rel)
+      }
+    }
+  }
+  await visit(root)
+  return { files: files.sort(), projects: projects.sort(), solutions: solutions.sort() }
+}
+
+export async function candidates(root, index, input, suggested = []) {
+  const query = String(input.query || '').toLowerCase()
+  const matching = []
+  const others = []
+  for (const rel of new Set([...suggested, ...index.files])) {
+    if (!rel.toLowerCase().includes(query)) continue
+    const file = path.join(root, rel)
+    let matches = false
+    if (input.hash) {
+      // Only read files whose size can match after BOM and line-ending normalization.
+      const size = (await stat(file).catch(() => null))?.size
+      if (size >= input.bytes && size <= input.bytes + input.lines + 3) {
+        const safe = await resolveFile(root, rel, /\.csx?$/i).catch(() => null)
+        matches = safe && fileHint(await readFile(safe, 'utf8')).hash === input.hash
+      }
+    }
+    const group = matches ? matching : others
+    if (group.length < 100) group.push({ path: rel, matches: Boolean(matches) })
+  }
+  return [...matching, ...others].slice(0, 100)
+}
+
+export async function solutionProjects(root, index, solution) {
+  const file = await resolveFile(root, solution, /\.slnx?$/i)
+  const { stdout } = await run(dotnet(), ['sln', file, 'list'], { cwd: root })
+  const members = new Set(
+    stdout
+      .split(/\r?\n/)
+      .map((line) =>
+        path.relative(root, path.resolve(path.dirname(file), line.trim().replaceAll('\\', '/'))),
+      ),
+  )
+  return index.projects.filter((project) => members.has(project))
+}
+
+export async function compileItems(root, project) {
+  const file = await resolveFile(root, project, /\.csproj$/i)
+  async function evaluate(framework) {
+    const args = ['msbuild', file, '-nologo', '-getItem:Compile', '-getProperty:TargetFrameworks']
+    if (framework) args.push('-property:TargetFramework=' + framework)
+    const { stdout } = await run(dotnet(), args, { cwd: root, maxBuffer: 64 * 1024 * 1024 })
+    return JSON.parse(stdout)
+  }
+  const initial = await evaluate()
+  const frameworks = initial.Properties.TargetFrameworks.split(';').filter(Boolean)
+  const items = new Map()
+  async function collect(evaluation) {
+    for (const item of evaluation.Items.Compile) {
+      const rel = path.relative(root, item.FullPath)
+      if (!inside(root, item.FullPath) || !/\.cs$/i.test(rel)) continue
+      const safe = await resolveFile(root, rel, /\.cs$/i).catch(() => null)
+      if (!safe) continue
+      const logical = (item.Link || path.relative(path.dirname(file), item.FullPath)).replaceAll('\\', '/')
+      const display = logical.split('/').includes('..') ? path.basename(item.FullPath) : logical
+      const row = { path: path.relative(root, safe), display }
+      items.set(JSON.stringify(row), row)
+    }
+  }
+  if (frameworks.length) {
+    for (const framework of frameworks) await collect(await evaluate(framework))
+  } else await collect(initial)
+  return [...items.values()].sort((a, b) => a.display.localeCompare(b.display))
+}
+
+export async function projectTargets(root, index, relative, hint) {
+  const owners = new Map()
+  // An explorer open carries the project the user chose, including for shared sources.
+  for (const project of hint ? [hint] : index.projects) {
+    const item = (await compileItems(root, project)).find((item) => item.path === relative)
+    if (item) owners.set(project, { project, display: item.display })
+  }
+  const targets = new Map()
+  const inSolution = new Set()
+  for (const solution of index.solutions) {
+    const members = await solutionProjects(root, index, solution)
+    const owner = members.find((p) => owners.has(p))
+    if (owner) targets.set(solution, owners.get(owner))
+    for (const member of members) if (owners.has(member)) inSolution.add(member)
+  }
+  for (const [project, owner] of owners) {
+    if (!inSolution.has(project)) targets.set(project, owner)
+  }
+  return targets
+}

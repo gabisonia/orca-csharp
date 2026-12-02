@@ -1,0 +1,68 @@
+import { build } from 'esbuild'
+import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+
+const shared = { bundle: true, metafile: true, legalComments: 'eof' }
+const assets = [
+  await build({
+    ...shared,
+    entryPoints: ['src/editor/main.js'],
+    outfile: 'editor/bundle.js',
+    format: 'esm',
+    minify: true,
+  }),
+  await build({
+    ...shared,
+    entryPoints: ['src/worker/main.mjs'],
+    outfile: 'worker.mjs',
+    platform: 'node',
+    format: 'esm',
+    banner: {
+      js: "import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);",
+    },
+  }),
+]
+const out = 'dist/csharp'
+await mkdir(path.join(out, 'editor'), { recursive: true })
+await mkdir(path.join(out, 'panel'), { recursive: true })
+for (const name of [
+  'orca-plugin.json',
+  'editor/bundle.js',
+  'worker.mjs',
+  'server/dotnet-tools.json',
+  'README.md',
+  'LICENSE',
+  'docs/peek-references.png',
+])
+  await cp(name, path.join(out, name), { recursive: true })
+// Orca serves HTML frames from its own origin. Keep styles and the sidebar script
+// in the entry document so both the isolated and sandboxed frame loaders can use them.
+for (const dir of ['editor', 'panel']) {
+  const entry = path.join(out, dir, 'index.html')
+  let html = await readFile(path.join(dir, 'index.html'), 'utf8')
+  for (const [link, href] of html.matchAll(/<link rel="stylesheet" href="([^"]+)"\s*\/?>/g)) {
+    const css = await readFile(path.join(dir, href), 'utf8')
+    html = html.replace(link, () => '<style>' + css + '</style>')
+  }
+  if (dir === 'panel') {
+    const js = await readFile('panel/main.js', 'utf8')
+    html = html.replace(
+      '<script type="module" src="./main.js"></script>',
+      () => '<script type="module">' + js + '</script>',
+    )
+  }
+  await writeFile(entry, html)
+}
+const packages = new Set(
+  assets
+    .flatMap((a) => Object.keys(a.metafile.inputs))
+    .map((file) => file.match(/^((?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+)/)?.[1])
+    .filter(Boolean),
+)
+const notices = []
+for (const pkg of [...packages].sort()) {
+  const license = (await readdir(pkg)).find((f) => /^licen[cs]e(\.|$)/i.test(f))
+  if (!license) throw Error('Missing license for ' + pkg)
+  notices.push(pkg.replace('node_modules/', '') + '\n\n' + (await readFile(path.join(pkg, license), 'utf8')))
+}
+await writeFile(path.join(out, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n\n-----\n\n'))

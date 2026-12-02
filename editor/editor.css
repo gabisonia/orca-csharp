@@ -1,0 +1,327 @@
+#bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 29px;
+  padding: 0 6px 0 12px;
+  box-shadow: 0 1px 3px #0002;
+  z-index: 2;
+}
+#crumbs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+#crumbs:empty {
+  display: none;
+}
+#crumbs span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#crumbs span:last-child {
+  flex-shrink: 0;
+  max-width: 80%;
+  color: var(--fg);
+}
+#crumbs span + span::before {
+  content: '›';
+  margin: 0 6px;
+  color: var(--muted);
+}
+.cs-icon::before {
+  content: 'C#';
+  font: 600 10px var(--mono);
+  color: var(--type);
+  margin-right: 5px;
+}
+#crumbs,
+#status {
+  color: var(--muted);
+  font-size: 12px;
+}
+#status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#connect,
+#recover {
+  color: var(--focus);
+  white-space: nowrap;
+}
+#actions {
+  margin-left: auto;
+  letter-spacing: 1px;
+}
+#commands,
+dialog,
+.cm-editor .cm-tooltip {
+  background: var(--popup);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  box-shadow: 0 3px 10px #0003;
+}
+#commands {
+  position: fixed;
+  z-index: 30;
+  min-width: 190px;
+  max-height: 80vh;
+  overflow: auto;
+  padding: 4px;
+  border-radius: 4px;
+}
+#commands button,
+#items button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 4px 8px;
+}
+#commands button:focus,
+#items button:focus {
+  background: var(--chosen);
+  color: var(--chosen-fg);
+}
+dialog {
+  width: min(520px, 94vw);
+  max-height: 80vh;
+  border-radius: 4px;
+  padding: 12px;
+}
+dialog::backdrop {
+  background: #0003;
+}
+h2 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+#query {
+  width: 100%;
+  margin-bottom: 6px;
+}
+#items {
+  max-height: 48vh;
+  overflow: auto;
+}
+#dismiss {
+  margin-top: 6px;
+}
+#editor {
+  min-height: 0;
+  flex: 1;
+}
+.cm-editor {
+  height: 100%;
+  color: var(--code);
+  background: var(--surface);
+}
+.cm-editor.cm-focused {
+  outline: none;
+}
+.cm-editor .cm-scroller,
+.source {
+  font: var(--weight, 400) var(--size)/var(--leading) var(--mono);
+  font-variant-ligatures: var(--ligatures, normal);
+}
+.cm-editor .cm-scroller {
+  overflow: auto;
+}
+.cm-editor .cm-gutters {
+  background: var(--surface);
+  color: var(--numbers);
+  border: 0;
+  padding-left: 3px;
+}
+.cm-editor .cm-activeLine,
+.cm-editor .cm-activeLineGutter {
+  background: var(--line);
+}
+.cm-editor .cm-activeLineGutter {
+  color: var(--fg);
+}
+.cm-editor .cm-cursor {
+  border-color: var(--code);
+}
+.cm-editor .cm-content {
+  caret-color: var(--code);
+}
+.cm-editor .cm-selectionBackground,
+.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--selection);
+}
+.cm-content ::selection {
+  background: var(--selection);
+}
+.cm-editor .cm-matchingBracket {
+  background: var(--hover);
+  outline: 1px solid var(--numbers);
+  color: inherit;
+}
+.cm-editor .cm-lintRange {
+  background-image: none;
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-underline-offset: 3px;
+}
+.cm-lintRange-error {
+  text-decoration-color: var(--error);
+}
+.cm-lintRange-warning {
+  text-decoration-color: var(--warning);
+}
+.cm-lintRange-info,
+.cm-lintRange-hint {
+  text-decoration-color: var(--info);
+}
+.cm-editor .cm-tooltip {
+  max-width: min(580px, 95vw);
+}
+.cm-tooltip-hover,
+.signature {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 5px 8px;
+}
+.signature strong {
+  color: var(--function);
+  text-decoration: underline;
+}
+.cm-tooltip-autocomplete {
+  border-radius: 2px;
+}
+.cm-tooltip-autocomplete li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+}
+.cm-tooltip-autocomplete .cm-completionDetail {
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: 0.9em;
+  font-style: normal;
+  opacity: 0.85;
+}
+.cm-editor .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--chosen);
+  color: var(--chosen-fg);
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+.cm-tooltip-autocomplete .cm-completionIcon {
+  color: var(--control);
+  opacity: 1;
+}
+.cm-editor .cm-tooltip-autocomplete > ul {
+  max-width: 94vw;
+  font-family: var(--mono);
+}
+.cm-tooltip-autocomplete .cm-completionLabel,
+.cm-completionDetail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.peek {
+  background: var(--popup);
+  color: var(--fg);
+  border-block: 2px solid var(--focus);
+  font:
+    12px system-ui,
+    sans-serif;
+}
+.peek header {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px;
+  gap: 8px;
+  font-weight: 600;
+}
+.peek header span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.peek header button {
+  margin-left: auto;
+}
+.peek-body {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  height: min(155px, 32vh);
+}
+.source {
+  overflow: auto;
+  margin: 0;
+  padding: 5px 8px;
+  background: var(--surface);
+  color: var(--code);
+  font-size: 0.95em;
+  white-space: pre;
+}
+.source small {
+  display: inline-block;
+  min-width: 3ch;
+  margin-right: 1ch;
+  color: var(--numbers);
+}
+.source mark {
+  background: var(--selection);
+  color: var(--code);
+  outline: 1px solid var(--focus);
+}
+.matches {
+  overflow: auto;
+  border-left: 1px solid var(--border);
+}
+.matches .group {
+  padding: 4px 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.matches button {
+  width: 100%;
+  text-align: left;
+  border-radius: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 16px;
+}
+.matches [aria-selected='true'] {
+  background: var(--chosen);
+  color: var(--chosen-fg);
+}
+@media (max-width: 480px) {
+  .peek-body {
+    height: min(215px, 41vh);
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  .matches {
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
+  #bar {
+    padding-left: 6px;
+  }
+}
+.cm-editor .signature {
+  height: max-content;
+  max-height: min(35vh, 180px);
+  overflow: auto;
+  font: var(--size)/1.45 var(--mono);
+}
+.cm-editor .cm-completionInfo {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+.cm-editor .cm-completionIcon-field::after {
+  content: '◇';
+}

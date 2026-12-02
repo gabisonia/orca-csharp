@@ -1,0 +1,81 @@
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#fff, #1f1f1f);
+  --sidebar: light-dark(#f8f8f8, #181818);
+  --fg: light-dark(#3b3b3b, #ccc);
+  --code: light-dark(#000, #d4d4d4);
+  --muted: light-dark(#616161, #9d9d9d);
+  --border: light-dark(#d5d5d5, #454545);
+  --line: light-dark(#f4f4f4, #292929);
+  --numbers: light-dark(#6e7681, #9b9b9b);
+  --selection: light-dark(#add6ff, #264f78);
+  --focus: light-dark(#005fb8, #2488db);
+  --chosen: light-dark(#c8ddf1, #04395e);
+  --chosen-fg: light-dark(#151515, #fff);
+  --hover: light-dark(#e8e8e8, #2a2d2e);
+  --popup: light-dark(#f8f8f8, #252526);
+  --keyword: light-dark(#0000ff, #569cd6);
+  --control: light-dark(#af00db, #c586c0);
+  --type: light-dark(#267f99, #4ec9b0);
+  --function: light-dark(#795e26, #dcdcaa);
+  --string: light-dark(#a31515, #ce9178);
+  --number: light-dark(#098658, #b5cea8);
+  --comment: light-dark(#008000, #6a9955);
+  --error: light-dark(#c72e0f, #f48771);
+  --warning: light-dark(#946500, #cca700);
+  --info: light-dark(#005fb8, #75beff);
+  --mono: Menlo, Consolas, monospace;
+  --size: 13px;
+  --leading: 1.55;
+  font:
+    13px -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  color: var(--fg);
+  background: var(--surface);
+}
+html.dark {
+  color-scheme: dark;
+}
+html.light {
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+button,
+input,
+select {
+  color: inherit;
+  font: inherit;
+}
+button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 3px;
+}
+button:hover {
+  background: var(--hover);
+}
+:focus-visible {
+  outline: 1px solid var(--focus);
+}
+input,
+select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 4px;
+}

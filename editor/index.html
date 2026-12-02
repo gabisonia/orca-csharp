@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>C# editor</title>
+    <link rel="stylesheet" href="./modern.css" />
+    <link rel="stylesheet" href="./editor.css" />
+  </head>
+  <body>
+    <header id="bar">
+      <nav id="crumbs" aria-label="File breadcrumb"></nav>
+      <button id="connect">Connect this file</button>
+      <span id="status" role="status"></span>
+      <button id="recover" hidden>Restore Roslyn</button>
+      <button
+        id="actions"
+        aria-label="C# editor actions"
+        aria-expanded="false"
+        aria-haspopup="menu"
+        title="Editor actions"
+      >
+        •••
+      </button>
+    </header>
+    <div id="commands" role="menu" aria-label="C# editor actions" hidden></div>
+    <main id="editor" aria-label="C# source editor"></main>
+    <dialog id="picker" aria-labelledby="heading">
+      <h2 id="heading"></h2>
+      <input id="query" aria-label="Filter results" placeholder="Filter results" />
+      <div id="items"></div>
+      <button id="dismiss">Close</button>
+    </dialog>
+    <script type="module" src="./bundle.js"></script>
+  </body>
+</html>
