@@ -39,7 +39,7 @@ Syntax highlighting, commenting, and editing also work for standalone `.cs` and 
 | Format document | Shift+Alt+F |
 | Toggle line comment | Cmd/Ctrl+/ |
 
-Right-click a symbol or open the **•••** menu for editor actions. If the tab is unconnected, confirm the current file and the navigation command continues. When several locations match, use Up and Down to preview them. Click a result or press Enter to open it. Escape returns to the editor. A newly opened destination needs its path confirmed once before Orca can select the exact symbol.
+Right-click a symbol or open the **•••** menu for editor actions. If the tab is unconnected, confirm the current file. The dialog shows progress while Roslyn loads the solution and looks up the original symbol. When the current file matches the tab text, filtering for another path and clicking **open file** opens that file in Orca. When several implementations match, use Up and Down to preview them. Click a result or press Enter to open it. Escape returns to the editor. A newly opened destination needs its path confirmed once before Orca can select the exact symbol.
 
 ## Development
 

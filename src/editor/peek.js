@@ -11,9 +11,9 @@ export const peekField = StateField.define({
   provide: (field) => EditorView.decorations.from(field),
 })
 
-export function closePeek(view) {
+export function closePeek(view, focus = true) {
   view.dispatch({ effects: setPeek.of(Decoration.none) })
-  view.focus()
+  if (focus) view.focus()
 }
 
 class Peek extends WidgetType {

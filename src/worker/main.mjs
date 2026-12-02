@@ -198,6 +198,11 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const files = await candidates(ws.root, index, input, suggested)
     return { workspace: ws.name, files, suggested }
   })
+  register('openCandidate', async ({ path: rel }, id) => {
+    const choice = choices.get(id)
+    if (!choice?.index.files.includes(rel)) throw Error('Refresh the workspace file list.')
+    await openFile(choice.ws, rel, null)
+  })
   register('targets', async ({ path: rel }, id) => {
     const choice = choices.get(id)
     if (!choice) throw Error('Refresh the workspace file list.')

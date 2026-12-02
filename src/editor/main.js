@@ -15,6 +15,7 @@ import { setSignature, signatureField, signatureTip } from './signature.js'
 const $ = (id) => document.getElementById(id)
 const status = (message) => {
   $('status').title = $('status').textContent = message
+  if ($('picker').open) $('picker-message').textContent = message
 }
 const showError = (error) => status(error.message || String(error))
 const run =
@@ -51,7 +52,8 @@ let view,
   lease,
   popupVersion = 0
 let eol = '\n',
-  searchVersion = 0
+  searchVersion = 0,
+  pickerVersion = 0
 const colors = HighlightStyle.define([
   {
     tag: [tags.keyword, tags.modifier, tags.standard(tags.typeName), tags.bool, tags.null],
@@ -66,7 +68,11 @@ const colors = HighlightStyle.define([
   { tag: [tags.meta, tags.processingInstruction], color: 'var(--keyword)' },
 ])
 const access = new Compartment()
-const writable = () => [EditorState.readOnly.of(session.readOnly), EditorView.editable.of(!session.readOnly)]
+const writable = () => [
+  EditorState.readOnly.of(session.readOnly),
+  EditorView.editable.of(!session.readOnly),
+  EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': String(session.readOnly) }),
+]
 function reveal(range) {
   if (!range) return
   const doc = view.state.doc
@@ -231,7 +237,28 @@ async function complete(ctx) {
 function picker(title, rows, choose, search) {
   const dlg = $('picker'),
     input = $('query')
+  const generation = ++pickerVersion
   ++searchVersion
+  let busy = false
+  const step = {
+    active: () => dlg.open && pickerVersion === generation,
+    finish() {
+      if (step.active()) dlg.close()
+    },
+  }
+  const dismiss = () => {
+    if (busy) {
+      navigationRequest?.abort()
+      status('')
+    }
+    dlg.close()
+  }
+  dlg.oncancel = (event) => {
+    event.preventDefault()
+    dismiss()
+  }
+  $('dismiss').onclick = dismiss
+  $('picker-message').textContent = ''
   $('heading').textContent = title
   input.hidden = !search
   input.value = ''
@@ -241,17 +268,30 @@ function picker(title, rows, choose, search) {
     for (const row of items) {
       const btn = document.createElement('button')
       btn.textContent = row.label
-      btn.onclick = run(async () => {
-        dlg.close()
-        await choose(row)
-      })
+      btn.onclick = async () => {
+        if (busy) return
+        busy = true
+        input.disabled = true
+        for (const button of $('items').children) button.disabled = true
+        try {
+          await choose(row, step)
+        } catch (error) {
+          if (step.active()) showError(error)
+        } finally {
+          if (step.active()) {
+            busy = false
+            input.disabled = false
+            for (const button of $('items').children) button.disabled = false
+          }
+        }
+      }
       $('items').append(btn)
     }
   }
   input.oninput = run(async () => {
     const request = ++searchVersion
     const items = await search(input.value)
-    if (request === searchVersion && dlg.open) paint(items)
+    if (request === searchVersion && step.active() && !busy) paint(items)
   })
   input.onkeydown = (e) => {
     if (e.key === 'ArrowDown') {
@@ -275,45 +315,59 @@ function picker(title, rows, choose, search) {
       next.focus()
     }
   }
+  input.disabled = false
   paint(rows)
   if (!dlg.open) dlg.showModal()
   ;(search ? input : $('items').firstElementChild || $('dismiss')).focus()
 }
-async function connect(afterBind) {
+async function connect(afterBind, command) {
   const list = (query, reset) => call('files', { ...diskHint, query, reset })
+  status('Finding this file in the workspace…')
+  const result = await list('', true)
+  const knownSource = result.files.some((file) => file.matches)
   const rows = ({ files, suggested }, query = '') => {
     const matches = files.filter((file) => file.matches)
     const recent = files.filter((file) => suggested.includes(file.path))
     const initial = matches.length ? matches : recent
-    return (query.trim() || !initial.length ? files : initial).map((file) => ({
-      path: file.path,
-      label:
-        file.path +
-        (file.matches ? ' · matching text' : suggested.includes(file.path) ? ' · recently opened' : ''),
-    }))
+    return (query.trim() || !initial.length ? files : initial).map((file) => {
+      const open = knownSource && !file.matches
+      let label = file.path
+      if (open) label += ' · open file'
+      else if (file.matches) label += ' · matching text'
+      else if (suggested.includes(file.path)) label += ' · recently opened'
+      return { path: file.path, label, open }
+    })
   }
-  status('Finding this file in the workspace…')
-  const result = await list('', true)
   status('')
   picker(
-    'Confirm the current file · ' + result.workspace,
+    'Confirm the current file · ' + (command || result.workspace),
     rows(result),
-    async (file) => {
+    async (file, step) => {
+      if (file.open) {
+        status('Opening ' + file.path + '…')
+        await call('openCandidate', { path: file.path })
+        step.finish()
+        status('')
+        return
+      }
       if (/\.csx$/i.test(file.path)) {
         await detach()
+        if (!afterBind) step.finish()
         status('C# script · standalone editing')
         return
       }
       status('Finding the project for ' + file.path.split(/[\\/]/).pop() + '…')
       const choices = await call('targets', { path: file.path })
+      if (!step.active()) return
       if (!choices.length) {
-        await detach()
+        if (!afterBind) step.finish()
         status('No C# project contains ' + file.path)
         return
       }
-      const bind = async (target) => {
+      const bind = async (target, step) => {
         status('Loading ' + target)
         if (syncing) await syncing.catch(() => {})
+        if (!step.active()) return
         const response = await call('bind', { target })
         bound = { path: file.path, target }
         beginLease()
@@ -335,24 +389,31 @@ async function connect(afterBind) {
           }),
         )
         $('crumbs').title = file.path + ' · ' + target
-        if (!afterBind) reveal(response.range)
         try {
           await sync()
-          status('')
           diagnostics(0)
-          view.focus()
         } catch (e) {
           recover(e)
           return
         }
-        await afterBind?.()
+        if (!step.active()) return
+        status('')
+        if (afterBind) {
+          $('items').replaceChildren()
+          $('query').hidden = true
+          await afterBind(step)
+        } else {
+          step.finish()
+          reveal(response.range)
+          view.focus()
+        }
       }
-      if (choices.length === 1) return bind(choices[0])
+      if (choices.length === 1) return bind(choices[0], step)
       status('')
       picker(
         'Choose a solution or project',
         choices.map((label) => ({ label })),
-        (row) => bind(row.label),
+        (row, nextStep) => bind(row.label, nextStep),
       )
     },
     async (q) => rows(await list(q, false), q),
@@ -387,48 +448,72 @@ let navigationRequest
 async function navigate(method, label) {
   const { state } = view
   const selection = state.selection.main
-  if (!bound) {
-    return connect(() => {
-      if (state.doc === view.state.doc && selection.eq(view.state.selection.main)) return navigate(method, label)
-    })
-  }
-  navigationRequest?.abort()
-  const request = (navigationRequest = new AbortController())
   // A double-click or a search match leaves the selection head just past
   // the identifier. Ask Roslyn about the token inside that selection.
   const word = state.wordAt(selection.empty ? selection.head : selection.from)
   const onWord = word && (selection.empty || (selection.from === word.from && selection.to === word.to))
   const pos = onWord ? word.from + Math.floor((word.to - word.from) / 2) : selection.head
+  const position = at(state.doc, pos)
+  if (!bound) {
+    return connect((step) => {
+      if (!state.doc.eq(view.state.doc)) {
+        status('The source changed. Close this dialog and select the symbol again.')
+        return
+      }
+      return findLocations(method, label, position, step)
+    }, 'Find ' + label.toLowerCase())
+  }
+  return findLocations(method, label, position)
+}
+async function findLocations(method, label, position, step) {
+  navigationRequest?.abort()
+  const request = (navigationRequest = new AbortController())
   const progress = 'Finding ' + label.toLowerCase() + '…'
   status(progress)
   const results = await feature(
     method,
     {
-      position: at(state.doc, pos),
+      position,
       ...(method === 'references' ? { context: { includeDeclaration: true } } : {}),
     },
     request.signal,
   )
   if (navigationRequest !== request) return
   navigationRequest = null
-  if ($('status').textContent === progress) status('')
-  if (request.signal.aborted || !results) return
+  if (step && !step.active()) return
+  if (request.signal.aborted || !results) {
+    if ($('status').textContent === progress) status(step ? 'Search interrupted. Close this dialog and try again.' : '')
+    return
+  }
   if (results.length === 0 && method === 'implementation') {
-    closePeek(view)
+    if (!step) closePeek(view)
     status('No source implementations found in ' + bound.target)
     return
   }
   status('')
-  const open = (item) =>
-    item.path === bound.path ? reveal(item.range) : call('open', { path: item.path, range: item.range })
-  if (results.length === 1 && method !== 'references') return open(results[0])
+  if (results.length === 1 && method !== 'references') {
+    const item = results[0]
+    status('Opening ' + item.path + '…')
+    if (item.path !== bound.path) await call('open', { path: item.path, range: item.range })
+    if (step && !step.active()) return
+    step?.finish()
+    if (item.path === bound.path) reveal(item.range)
+    status('')
+    return
+  }
+  step?.finish()
   showPeek(
     view,
     'Peek ' + label,
     results,
     run(async (row) => {
-      closePeek(view)
-      await open(row)
+      if (row.path === bound.path) {
+        closePeek(view)
+        reveal(row.range)
+      } else {
+        await call('open', { path: row.path, range: row.range })
+        closePeek(view, false)
+      }
     }),
   )
 }
@@ -570,7 +655,7 @@ async function start() {
         }),
         EditorView.updateListener.of((update) => {
           if (update.selectionSet || update.docChanged) {
-            navigationRequest?.abort()
+            if (update.docChanged || !$('picker').open) navigationRequest?.abort()
             clearTimeout(sigTimer)
             popupVersion++
           }
@@ -594,8 +679,9 @@ async function start() {
     replacing = true
     try {
       eol = value.includes('\r\n') ? '\r\n' : '\n'
+      const doc = view.state.toText(value)
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value },
+        changes: doc.eq(view.state.doc) ? [] : { from: 0, to: view.state.doc.length, insert: doc },
         effects: access.reconfigure(writable()),
         annotations: Transaction.addToHistory.of(false),
       })
@@ -643,7 +729,6 @@ async function start() {
       next.focus()
     }
   }
-  $('dismiss').onclick = () => $('picker').close()
   $('recover').onclick = run(async () => {
     await call('restore')
     sent = -1

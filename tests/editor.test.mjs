@@ -19,7 +19,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
-  let implementationReply
+  let implementationReply, targetsReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Target.cs': 'class Target { public static int Value; }\r\n',
@@ -39,6 +39,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
               .map((path) => ({ path, matches: path === file })),
           }
         case 'targets':
+          if (targetsReply) await targetsReply()
           return file === 'Caller.cs' ? ['Greetings.slnx', 'Other.slnx'] : ['Greetings.slnx']
         case 'bind': {
           const range = pending.get(file)
@@ -131,11 +132,27 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     await caller.getByRole('button', { name: 'Close', exact: true }).click()
     assert.equal(positions.length, 0)
     await editor.press(key)
+    targetsReply = () => { throw Error('Project evaluation failed') }
     await caller.getByRole('button', { name: 'Caller.cs · matching text' }).click()
+    await caller.locator('#picker-message').filter({ hasText: 'Project evaluation failed' }).waitFor()
+    let finishLookup
+    targetsReply = () => new Promise((resolve) => { finishLookup = resolve })
+    await caller.getByRole('button', { name: 'Caller.cs · matching text' }).click()
+    await caller.locator('#picker-message').filter({ hasText: 'Finding the project' }).waitFor()
+    assert.ok(await caller.getByRole('dialog').isVisible())
+    // Orca may replay the same buffer or move the selection as focus changes.
+    await caller.evaluate((source) => {
+      window.replace(source, false)
+      const start = { line: 0, character: 0 }
+      window.events.reveal({ range: { start, end: start } })
+    }, files['Caller.cs'])
+    finishLookup()
+    targetsReply = undefined
     await caller.getByRole('button', { name: 'Greetings.slnx' }).click()
-    await caller.getByRole('status').filter({ hasText: 'No source implementations' }).waitFor()
+    await caller.locator('#picker-message').filter({ hasText: 'No source implementations' }).waitFor()
     assert.deepEqual(positions, [{ line: 0, character: offset + 2 }])
     assert.ok((await caller.locator('#crumbs').getAttribute('title')).endsWith('Greetings.slnx'))
+    await caller.getByRole('button', { name: 'Close', exact: true }).click()
   })
   await editor.press('Home')
   await editor.press(process.platform === 'darwin' ? 'Meta+/' : 'Control+/')
@@ -157,8 +174,11 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
       await new Promise((resolve) => setTimeout(resolve, 30))
     const target = pages.get('Target.cs')
     assert.ok(target)
+    await target.locator('.cm-content').waitFor()
+    await target.evaluate((source) => window.replace(source, true), files['Target.cs'])
     await connect(target, 'Target.cs')
     await target.waitForFunction(() => getSelection().toString() === 'Value')
+    assert.equal(await target.locator('.cm-content').getAttribute('contenteditable'), 'false')
   })
   const target = pages.get('Target.cs')
   await target.locator('.cm-content').press('Home')

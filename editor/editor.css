@@ -111,6 +111,14 @@ h2 {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+#picker-message {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#picker-message:empty {
+  display: none;
+}
 #dismiss {
   margin-top: 6px;
 }
