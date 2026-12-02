@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core'
 import { createWorker } from '../dist/csharp/worker.mjs'
 import { dotnet, run } from '../src/worker/workspace.mjs'
 
-const server = fileURLToPath(new URL('../server', import.meta.url))
+const server = fileURLToPath(new URL('../dist/csharp/server', import.meta.url))
 const fixture = fileURLToPath(new URL('./fixture', import.meta.url))
 const dist = fileURLToPath(new URL('../dist/csharp', import.meta.url))
 
@@ -196,7 +196,14 @@ test(
     await item('Caller.cs').waitFor()
     await item('App').press('ArrowRight')
     await item('Caller.cs').press('Enter')
-    const caller = await bind('App/Caller.cs')
+    const callerFrame = page.frameLocator('iframe[name="App/Caller.cs"]')
+    await caret(callerFrame, 'Greet', 2)
+    await callerFrame.locator('.cm-content').press(process.platform === 'darwin' ? 'Meta+F12' : 'Control+F12')
+    await callerFrame.getByRole('button', { name: 'App/Caller.cs · matching text' }).click()
+    const caller = page.frame({ name: 'App/Caller.cs' })
+    await caller.getByRole('option').first().waitFor()
+    assert.equal(await caller.getByRole('option').count(), 2)
+    await caller.getByRole('option').first().press('Escape')
     assert.deepEqual(await caller.locator('#crumbs span').allTextContents(), ['App', 'Caller.cs'])
     await panel.getByRole('button', { name: 'Refresh Solution Explorer' }).click()
     await item('Caller.cs').waitFor()
@@ -243,7 +250,7 @@ test(
     assert.equal(await caller.locator('.peek mark').textContent(), 'Greet')
     const expectedLine = await caller.locator('.peek button[aria-selected="true"]').textContent()
     await captures('peek', caller, '.peek mark')
-    await options.nth(1).press('Enter')
+    await options.nth(1).click()
     const implementation = await bind('Core/Greetings.cs')
     await implementation.waitForFunction(() => getSelection().toString() === 'Greet')
     assert.ok(

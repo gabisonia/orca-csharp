@@ -1,0 +1,46 @@
+// Adapted from csharp-ls 0.28.0's MIT-licensed Lsp/Server.fs.
+// All requests share its scheduler, Roslyn solution and unsaved documents.
+module Orca.CSharp.Program
+
+open System
+open Ionide.LanguageServerProtocol.JsonRpc
+open Ionide.LanguageServerProtocol.Server
+open Ionide.LanguageServerProtocol.Types
+open CSharpLanguageServer.Logging
+open CSharpLanguageServer.Lsp
+open CSharpLanguageServer.Lsp.Client
+open CSharpLanguageServer.Lsp.Workspace
+open CSharpLanguageServer.Runtime.JsonRpc
+open CSharpLanguageServer.Runtime.RequestScheduling
+open CSharpLanguageServer.Runtime.ServerStateLoop
+open CSharpLanguageServer.Types
+open CSharpLanguageServer.Util
+
+let implementation (actor: MailboxProcessor<ServerEvent>) (request: JsonRpcRequestContext) = async {
+    let! ctx = actor.PostAndAsyncReply(fun reply ->
+        EnterRequestContext(request.RequestOrdinal, request.MethodName, ReadOnly, request.CancellationTokenSource, reply))
+    let mutable update = LspWorkspaceUpdate.Empty
+    try
+        let parameters = request.Params.Value |> LSPAny.fromJsonElement |> deserialize
+        let! locations, changes = Implementation.handle ctx parameters
+        update <- changes
+        return Ok (serialize locations).JsonElement
+    finally
+        actor.Post(LeaveRequestContext(request.RequestOrdinal, update))
+}
+
+[<EntryPoint>]
+let main args =
+    let solution = args |> Array.tryHead
+    let config = { CSharpConfiguration.Default with solutionPathOverride = solution }
+    Logging.setupLogging Microsoft.Extensions.Logging.LogLevel.Information
+    let actor = MailboxProcessor.Start(serverEventLoop { ServerState.Empty with Config = config; Workspace = LspWorkspace.Empty })
+    use input = Console.OpenStandardInput()
+    use output = Console.OpenStandardOutput()
+    let transport = startJsonRpcTransport input output None (fun rpc ->
+        let client = new CSharpLspClient(sendJsonRpcNotification rpc, sendJsonRpcCall rpc)
+        actor.Post(ServerStarted(client, fun () -> getJsonRpcStats rpc))
+        let calls, notifications = Server.configureRpcTransport config actor rpc
+        calls |> Map.add "textDocument/implementation" (implementation actor), notifications)
+    transport.PostAndAsyncReply(AwaitShutdown) |> Async.RunSynchronously
+    0

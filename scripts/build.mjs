@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { dotnet, run } from '../src/worker/workspace.mjs'
 
 const shared = { bundle: true, metafile: true, legalComments: 'eof' }
 const assets = [
@@ -25,6 +26,15 @@ const assets = [
 const out = 'dist/csharp'
 await mkdir(path.join(out, 'editor'), { recursive: true })
 await mkdir(path.join(out, 'panel'), { recursive: true })
+const manifest = JSON.parse(await readFile('server/dotnet-tools.json', 'utf8'))
+await run(dotnet(), [
+  'build',
+  'server/Orca.Roslyn.fsproj',
+  '-c',
+  'Release',
+  '-p:CSharpLsVersion=' + manifest.tools['csharp-ls'].version,
+])
+await cp('server/bin/Release/net10.0/Orca.Roslyn.dll', path.join(out, 'server/Orca.Roslyn.dll'))
 for (const name of [
   'orca-plugin.json',
   'editor/bundle.js',
@@ -59,7 +69,7 @@ const packages = new Set(
     .map((file) => file.match(/^((?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+)/)?.[1])
     .filter(Boolean),
 )
-const notices = []
+const notices = [await readFile('server/CSHARP-LS-LICENSE.txt', 'utf8')]
 for (const pkg of [...packages].sort()) {
   const license = (await readdir(pkg)).find((f) => /^licen[cs]e(\.|$)/i.test(f))
   if (!license) throw Error('Missing license for ' + pkg)

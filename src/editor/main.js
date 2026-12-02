@@ -279,18 +279,24 @@ function picker(title, rows, choose, search) {
   if (!dlg.open) dlg.showModal()
   ;(search ? input : $('items').firstElementChild || $('dismiss')).focus()
 }
-async function connect() {
+async function connect(afterBind) {
   const list = (query, reset) => call('files', { ...diskHint, query, reset })
-  const rows = ({ files, suggested }) =>
-    files.map((file) => ({
+  const rows = ({ files, suggested }, query = '') => {
+    const matches = files.filter((file) => file.matches)
+    const recent = files.filter((file) => suggested.includes(file.path))
+    const initial = matches.length ? matches : recent
+    return (query.trim() || !initial.length ? files : initial).map((file) => ({
       path: file.path,
       label:
         file.path +
         (file.matches ? ' · matching text' : suggested.includes(file.path) ? ' · recently opened' : ''),
     }))
+  }
+  status('Finding this file in the workspace…')
   const result = await list('', true)
+  status('')
   picker(
-    'Connect this file · ' + result.workspace,
+    'Confirm the current file · ' + result.workspace,
     rows(result),
     async (file) => {
       if (/\.csx$/i.test(file.path)) {
@@ -298,6 +304,7 @@ async function connect() {
         status('C# script · standalone editing')
         return
       }
+      status('Finding the project for ' + file.path.split(/[\\/]/).pop() + '…')
       const choices = await call('targets', { path: file.path })
       if (!choices.length) {
         await detach()
@@ -305,6 +312,7 @@ async function connect() {
         return
       }
       const bind = async (target) => {
+        status('Loading ' + target)
         if (syncing) await syncing.catch(() => {})
         const response = await call('bind', { target })
         bound = { path: file.path, target }
@@ -327,8 +335,7 @@ async function connect() {
           }),
         )
         $('crumbs').title = file.path + ' · ' + target
-        reveal(response.range)
-        status('Loading ' + target)
+        if (!afterBind) reveal(response.range)
         try {
           await sync()
           status('')
@@ -336,16 +343,19 @@ async function connect() {
           view.focus()
         } catch (e) {
           recover(e)
+          return
         }
+        await afterBind?.()
       }
       if (choices.length === 1) return bind(choices[0])
+      status('')
       picker(
         'Choose a solution or project',
         choices.map((label) => ({ label })),
         (row) => bind(row.label),
       )
     },
-    async (q) => rows(await list(q, false)),
+    async (q) => rows(await list(q, false), q),
   )
 }
 async function detach() {
@@ -373,14 +383,42 @@ function beginLease() {
     }
   })()
 }
+let navigationRequest
 async function navigate(method, label) {
-  if (!bound) return connect()
-  const position = at(view.state.doc, view.state.selection.main.head)
-  const results = await feature(method, {
-    position,
-    ...(method === 'references' ? { context: { includeDeclaration: true } } : {}),
-  })
-  if (!results) return
+  const { state } = view
+  const selection = state.selection.main
+  if (!bound) {
+    return connect(() => {
+      if (state.doc === view.state.doc && selection.eq(view.state.selection.main)) return navigate(method, label)
+    })
+  }
+  navigationRequest?.abort()
+  const request = (navigationRequest = new AbortController())
+  // A double-click or a search match leaves the selection head just past
+  // the identifier. Ask Roslyn about the token inside that selection.
+  const word = state.wordAt(selection.empty ? selection.head : selection.from)
+  const onWord = word && (selection.empty || (selection.from === word.from && selection.to === word.to))
+  const pos = onWord ? word.from + Math.floor((word.to - word.from) / 2) : selection.head
+  const progress = 'Finding ' + label.toLowerCase() + '…'
+  status(progress)
+  const results = await feature(
+    method,
+    {
+      position: at(state.doc, pos),
+      ...(method === 'references' ? { context: { includeDeclaration: true } } : {}),
+    },
+    request.signal,
+  )
+  if (navigationRequest !== request) return
+  navigationRequest = null
+  if ($('status').textContent === progress) status('')
+  if (request.signal.aborted || !results) return
+  if (results.length === 0 && method === 'implementation') {
+    closePeek(view)
+    status('No source implementations found in ' + bound.target)
+    return
+  }
+  status('')
   const open = (item) =>
     item.path === bound.path ? reveal(item.range) : call('open', { path: item.path, range: item.range })
   if (results.length === 1 && method !== 'references') return open(results[0])
@@ -532,6 +570,7 @@ async function start() {
         }),
         EditorView.updateListener.of((update) => {
           if (update.selectionSet || update.docChanged) {
+            navigationRequest?.abort()
             clearTimeout(sigTimer)
             popupVersion++
           }
@@ -564,7 +603,7 @@ async function start() {
       replacing = false
     }
   })
-  $('connect').onclick = run(connect)
+  $('connect').onclick = run(() => connect())
   if (orca.host?.has('editor.readTypography')) {
     let changed = false
     orca.on('editor.typography.changed', (settings) => {

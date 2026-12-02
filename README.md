@@ -6,7 +6,7 @@ A C# editor and Solution Explorer for Orca Desktop. Browse a solution, complete 
 
 ## Install from source
 
-You need Orca Desktop 1.4.285 or later with the `orca` CLI, Node.js 20 or later with npm, and the .NET 10 SDK for project features.
+You need Orca Desktop 1.4.285 or later with the `orca` CLI, Node.js 20 or later with npm, and the .NET 10 SDK to build and run the Roslyn host.
 
 ```sh
 git clone https://github.com/gabisonia/orca-csharp.git
@@ -25,7 +25,7 @@ Run the approval command printed by Orca to enable the plugin. The worker uses w
 2. Expand a project and open a C# file. The tree uses the project's evaluated compile items, including linked files inside the workspace. Use **Refresh** after adding files or editing a project.
 3. Select the **C#** view if Orca shows Source. Click **Connect this file** and confirm the workspace-relative path. Orca supplies the tab's text without its path, so check the suggestion when files have identical contents. Opening a file from a project carries its solution choice into the editor.
 
-Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. For cross-project features, restore the solution's NuGet dependencies. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
+Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. For cross-project features, restore the solution's NuGet dependencies. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
 
 ## Editor shortcuts
 
@@ -39,7 +39,7 @@ Syntax highlighting, commenting, and editing also work for standalone `.cs` and 
 | Format document | Shift+Alt+F |
 | Toggle line comment | Cmd/Ctrl+/ |
 
-Right-click a symbol or open the **•••** menu for editor actions. In Peek, use Up and Down to preview matches, Enter to open the selected location, and Escape to return to the editor. A newly opened destination needs its path confirmed once before Orca can select the exact symbol.
+Right-click a symbol or open the **•••** menu for editor actions. If the tab is unconnected, confirm the current file and the navigation command continues. When several locations match, use Up and Down to preview them. Click a result or press Enter to open it. Escape returns to the editor. A newly opened destination needs its path confirmed once before Orca can select the exact symbol.
 
 ## Development
 

@@ -124,22 +124,26 @@ export async function compileItems(root, project) {
 }
 
 export async function projectTargets(root, index, relative, hint) {
-  const owners = new Map()
-  // An explorer open carries the project the user chose, including for shared sources.
-  for (const project of hint ? [hint] : index.projects) {
-    const item = (await compileItems(root, project)).find((item) => item.path === relative)
-    if (item) owners.set(project, { project, display: item.display })
-  }
-  const targets = new Map()
-  const inSolution = new Set()
+  const membership = new Map()
   for (const solution of index.solutions) {
-    const members = await solutionProjects(root, index, solution)
-    const owner = members.find((p) => owners.has(p))
-    if (owner) targets.set(solution, owners.get(owner))
-    for (const member of members) if (owners.has(member)) inSolution.add(member)
+    for (const project of await solutionProjects(root, index, solution)) {
+      if (!membership.has(project)) membership.set(project, [])
+      membership.get(project).push(solution)
+    }
   }
-  for (const [project, owner] of owners) {
-    if (!inSolution.has(project)) targets.set(project, owner)
+  // Try the nearest project first. Once an evaluated Compile item proves a
+  // solution owns the file, its other projects cannot add another choice.
+  const proximity = (project) => {
+    const dir = path.dirname(project)
+    return inside(dir, relative) ? dir.length : -1
+  }
+  const projects = hint ? [hint] : [...index.projects].sort((a, b) => proximity(b) - proximity(a))
+  const targets = new Map()
+  for (const project of projects) {
+    const missing = (membership.get(project) || [project]).filter((target) => !targets.has(target))
+    if (!missing.length) continue
+    const item = (await compileItems(root, project)).find((item) => item.path === relative)
+    if (item) for (const target of missing) targets.set(target, { project, display: item.display })
   }
   return targets
 }

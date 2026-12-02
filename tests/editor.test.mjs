@@ -19,6 +19,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
+  let implementationReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Target.cs': 'class Target { public static int Value; }\r\n',
@@ -33,10 +34,12 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
           return {
             workspace: 'Fixture',
             suggested: [...pending.keys()],
-            files: Object.keys(files).map((path) => ({ path, matches: path === file })),
+            files: Object.keys(files)
+              .filter((path) => path.includes(input.query))
+              .map((path) => ({ path, matches: path === file })),
           }
         case 'targets':
-          return ['Greetings.slnx']
+          return file === 'Caller.cs' ? ['Greetings.slnx', 'Other.slnx'] : ['Greetings.slnx']
         case 'bind': {
           const range = pending.get(file)
           pending.delete(file)
@@ -48,6 +51,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
         case 'feature':
           if (input.method === 'definition')
             return [{ path: 'Target.cs', range, preview: files['Target.cs'] }]
+          if (input.method === 'implementation') return implementationReply(input.params.position)
           if (input.method === 'references') throw Error('Request timed out')
           if (input.method === 'diagnostic') return { items: [] }
           return null
@@ -106,8 +110,33 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     )
   }
   const caller = await tab('Caller.cs')
-  await connect(caller, 'Caller.cs')
   const editor = caller.locator('.cm-content')
+  await t.test('file confirmation resumes navigation after choosing a solution', async () => {
+    const key = process.platform === 'darwin' ? 'Meta+F12' : 'Control+F12'
+    const offset = files['Caller.cs'].indexOf('Value')
+    await caller.evaluate((offset) => window.events.reveal({ range: {
+      start: { line: 0, character: offset }, end: { line: 0, character: offset + 5 },
+    } }), offset)
+    const positions = []
+    implementationReply = (position) => {
+      positions.push(position)
+      return []
+    }
+    await editor.press(key)
+    const matches = caller.locator('#items button')
+    await matches.first().waitFor()
+    assert.deepEqual(await matches.allTextContents(), ['Caller.cs · matching text'])
+    await caller.getByRole('textbox', { name: 'Filter by workspace path' }).fill('Target')
+    await caller.getByRole('button', { name: 'Target.cs' }).waitFor()
+    await caller.getByRole('button', { name: 'Close', exact: true }).click()
+    assert.equal(positions.length, 0)
+    await editor.press(key)
+    await caller.getByRole('button', { name: 'Caller.cs · matching text' }).click()
+    await caller.getByRole('button', { name: 'Greetings.slnx' }).click()
+    await caller.getByRole('status').filter({ hasText: 'No source implementations' }).waitFor()
+    assert.deepEqual(positions, [{ line: 0, character: offset + 2 }])
+    assert.ok((await caller.locator('#crumbs').getAttribute('title')).endsWith('Greetings.slnx'))
+  })
   await editor.press('Home')
   await editor.press(process.platform === 'darwin' ? 'Meta+/' : 'Control+/')
   await caller.waitForFunction(() => window.session.value.startsWith('//'))
@@ -136,6 +165,39 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   await editor.press('F12')
   await target.waitForFunction(() => getSelection().toString() === 'Value')
   assert.ok(synced.get('Caller.cs').includes('Target.Value'))
+  await t.test(
+    'implementation uses the selected identifier and ignores a late answer after moving away',
+    async () => {
+      const start = files['Caller.cs'].indexOf('Target.')
+      await caller.evaluate((character) => window.events.reveal({ range: {
+        start: { line: 0, character },
+        end: { line: 0, character: character + 'Target'.length },
+      } }), start)
+      assert.equal(await caller.evaluate(() => getSelection().toString()), 'Target')
+      let finish
+      let requested
+      const started = new Promise((resolve) => {
+        requested = resolve
+      })
+      implementationReply = (position) => {
+        requested(position)
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      }
+      const key = process.platform === 'darwin' ? 'Meta+F12' : 'Control+F12'
+      await editor.press(key)
+      const position = await started
+      assert.ok(position.character >= start && position.character < start + 'Target'.length)
+      await editor.press('Home')
+      finish([{ path: 'Caller.cs', range, preview: '' }])
+      implementationReply = () => []
+      await editor.press(key)
+      await caller.getByRole('status').filter({ hasText: 'No source implementations found' }).waitFor()
+      assert.equal(await caller.evaluate(() => getSelection().toString()), '')
+      assert.equal(await caller.locator('.peek').count(), 0)
+    },
+  )
   await editor.press('Shift+F12')
   await caller.getByRole('status').filter({ hasText: 'Request timed out' }).waitFor()
   assert.equal(await caller.locator('#recover').isVisible(), false)

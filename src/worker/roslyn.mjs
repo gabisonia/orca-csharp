@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { readFile, access } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import {
@@ -7,22 +8,67 @@ import {
   StreamMessageWriter,
   CancellationTokenSource,
 } from 'vscode-jsonrpc/node'
-import { dotnet } from './workspace.mjs'
+import { dotnet, run } from './workspace.mjs'
 
 export class Roslyn {
-  constructor({ root, target, toolDir, log = () => {}, onExit = () => {}, refresh = () => {} }) {
+  constructor(options) {
     this.documents = new Map()
+    this.ready = this.start(options).catch((error) => {
+      if (!this.closed) {
+        this.closed = true
+        this.child?.kill()
+        this.rpc?.dispose()
+        options.onExit?.(error.message)
+      }
+      throw error
+    })
+    this.ready.catch(() => {})
+  }
+  async start({ root, target, toolDir, log = () => {}, onExit = () => {}, refresh = () => {} }) {
+    const manifest = JSON.parse(await readFile(path.join(toolDir, 'dotnet-tools.json'), 'utf8'))
+    const { stdout } = await run(
+      dotnet(),
+      ['nuget', 'locals', 'global-packages', '--list', '--force-english-output'],
+      { cwd: toolDir },
+    )
+    const cache = stdout.match(/^global-packages:\s*(.+)$/m)?.[1].trim()
+    if (!cache) throw Error('Could not locate the .NET global packages folder.')
+    const runtime = path.join(
+      cache,
+      'csharp-ls',
+      manifest.tools['csharp-ls'].version,
+      'tools',
+      'net10.0',
+      'any',
+      'CSharpLanguageServer',
+    )
+    await access(runtime + '.deps.json').catch(() => {
+      throw Error('Run dotnet tool restore to install csharp-ls.')
+    })
+    if (this.closed) throw Error('Roslyn stopped.')
     const uri = pathToFileURL(root).href
     const folders = [{ uri, name: path.basename(root) }]
-    const solution = /\.slnx?$/i.test(target) ? ['--solution', path.join(root, target)] : []
+    const solution = /\.slnx?$/i.test(target) ? [path.join(root, target)] : []
     const projectRoot = solution.length ? root : path.dirname(path.join(root, target))
     if (!solution.length)
       folders[0] = { uri: pathToFileURL(projectRoot).href, name: path.basename(projectRoot) }
-    const child = spawn(dotnet(), ['tool', 'run', 'csharp-ls', '--', ...solution], {
-      cwd: toolDir,
-      stdio: 'pipe',
-      windowsHide: true,
-    })
+    const child = spawn(
+      dotnet(),
+      [
+        'exec',
+        '--depsfile',
+        runtime + '.deps.json',
+        '--runtimeconfig',
+        runtime + '.runtimeconfig.json',
+        path.join(toolDir, 'Orca.Roslyn.dll'),
+        ...solution,
+      ],
+      {
+        cwd: toolDir,
+        stdio: 'pipe',
+        windowsHide: true,
+      },
+    )
     this.child = child
     this.rpc = createMessageConnection(
       new StreamMessageReader(child.stdout),
@@ -55,7 +101,7 @@ export class Roslyn {
       return null
     })
     this.rpc.listen()
-    this.ready = this.rpc
+    return this.rpc
       .sendRequest('initialize', {
         processId: process.pid,
         rootUri: folders[0].uri,
@@ -81,7 +127,6 @@ export class Roslyn {
         this.resolveCompletions = capabilities.completionProvider?.resolveProvider
         return this.rpc.sendNotification('initialized', {})
       })
-    this.ready.catch(() => {})
   }
   async sync(uri, text) {
     await this.ready
@@ -119,7 +164,8 @@ export class Roslyn {
     }
   }
   stop() {
-    this.child.kill()
-    this.rpc.dispose()
+    this.closed = true
+    this.child?.kill()
+    this.rpc?.dispose()
   }
 }

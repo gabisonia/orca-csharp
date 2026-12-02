@@ -96,9 +96,9 @@ class Peek extends WidgetType {
         const button = document.createElement('button')
         button.setAttribute('role', 'option')
         button.textContent = row.range.start.line + 1 + '  ' + row.preview
-        button.onfocus = button.onclick = () => select(row, button)
+        button.onfocus = () => select(row, button)
         const open = () => this.open(row)
-        button.ondblclick = open
+        button.onclick = open
         button.onkeydown = (event) => {
           const index = buttons.indexOf(button)
           switch (event.key) {
@@ -137,7 +137,6 @@ class Peek extends WidgetType {
     }
     body.append(source, list)
     wrap.append(header, body)
-    if (buttons.length) buttons[0].click()
     requestAnimationFrame(() => {
       if (wrap.isConnected) (buttons[0] || close).focus()
     })

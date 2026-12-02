@@ -20,7 +20,7 @@ import {
 import { fileHint } from '../src/file-hint.mjs'
 
 const fixture = fileURLToPath(new URL('./fixture/', import.meta.url))
-const server = fileURLToPath(new URL('../server/', import.meta.url))
+const server = fileURLToPath(new URL('../dist/csharp/server/', import.meta.url))
 async function temporary(t) {
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-csharp-')))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -124,6 +124,37 @@ test(
   async (t) => {
     const root = await temporary(t)
     await cp(fixture, root, { recursive: true, filter: (f) => !['bin', 'obj'].includes(path.basename(f)) })
+    await writeFile(
+      path.join(root, 'Core/Readers.cs'),
+      [
+        'namespace First {',
+        '  public interface IReader { string Read(int n); }',
+        '  public abstract class Reader : IReader { public abstract string Read(int n); public string Read(string s) => s; }',
+        '  public class Local : Reader { public override string Read(int n) => "local"; }',
+        '}',
+        'namespace Second {',
+        '  public interface IReader { string Read(int n); }',
+        '  public class Local : IReader { public string Read(int n) => "second"; }',
+        '}',
+      ].join('\n'),
+    )
+    await writeFile(
+      path.join(root, 'App/Readers.cs'),
+      [
+        'using Alias = First;',
+        'public class Remote : Alias.Local { public override string Read(int n) => "remote"; }',
+        'public class Other : Alias.IReader { string Alias.IReader.Read(int n) => "explicit"; }',
+        'public class Calls {',
+        '  public string ViaBase(Alias.Reader r) => r.Read(1);',
+        '  public string ViaInterface(Alias.IReader r) => r.Read(1);',
+        '  public string ViaSecond(Second.IReader r) => r.Read(1);',
+        '  public string Overload(Alias.Reader r) => r.Read("s");',
+        '  public Alias.IReader Contract() => new Other();',
+        '}',
+        'public class Remap : Alias.Local, Alias.IReader { string Alias.IReader.Read(int n) => "remap"; public override string Read(int n) => "different slot"; }',
+        'namespace Consumer { using ReaderContract = First.IReader; public class AliasUse { public ReaderContract Create() => new Other(); } }',
+      ].join('\n'),
+    )
     await run(dotnet(), ['restore', path.join(root, 'Greetings.slnx')], { cwd: root })
     const handlers = new Map(),
       posts = [],
@@ -213,6 +244,26 @@ test(
       ['Core/Greetings.cs', 4],
       ['Core/Greetings.cs', 9],
     ])
+    await bind('readers', 'App/Readers.cs')
+    async function implementations(line, token) {
+      const character = texts.readers.split('\n')[line].lastIndexOf(token) + 1
+      const rows = await feature('readers', 'implementation', { position: { line, character } })
+      return rows.map((r) => [r.path, r.range.start.line]).sort()
+    }
+    await t.test('implementation resolves namespace aliases, overloads and explicit interface dispatch across projects', async () => {
+      assert.deepEqual(await implementations(4, 'Read('), [['App/Readers.cs', 1], ['App/Readers.cs', 10], ['Core/Readers.cs', 3]])
+      const contract = await feature('readers', 'implementation', {
+        position: { line: 5, character: texts.readers.split('\n')[5].indexOf('r.Read(') + 3 },
+      })
+      const remapped = contract.filter(row => row.path === 'App/Readers.cs' && row.range.start.line === 10)
+      assert.equal(remapped.length, 1)
+      assert.ok(remapped[0].range.start.character < texts.readers.split('\n')[10].indexOf('public override'))
+      assert.deepEqual(await implementations(5, 'Read('), [['App/Readers.cs', 1], ['App/Readers.cs', 10], ['App/Readers.cs', 2], ['Core/Readers.cs', 3]])
+      assert.deepEqual(await implementations(6, 'Read('), [['Core/Readers.cs', 7]])
+      assert.deepEqual(await implementations(7, 'Read('), [['Core/Readers.cs', 2]])
+      assert.deepEqual(await implementations(6, 'Second'), [])
+      assert.deepEqual(await implementations(11, 'ReaderContract'), await implementations(8, 'IReader'))
+    })
     const refs = await feature('caller', 'references', { position, context: { includeDeclaration: true } })
     assert.ok(refs.some((r) => r.path === 'App/Caller.cs' && r.range.start.line === 4))
     assert.ok(refs.some((r) => r.path === 'Core/IGreeting.cs'))
