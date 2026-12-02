@@ -94,7 +94,9 @@ test(
       server,
     )
     t.after(stop)
-    await page.exposeBinding('request', ({ frame }, name, data) => {
+    await page.exposeBinding('request', async ({ frame }, name, data) => {
+      // Exercise typing into a fresh tab before background preparation connects it.
+      if (frame.name() === 'App/Caller.cs' && name === 'prepare' && data.warm) return { value: null }
       assert.deepEqual(data, JSON.parse(JSON.stringify(data)), 'Orca requires JSON-safe request inputs')
       return handlers.get(name)(data, { panel: { id: frame.name() }, signal: AbortSignal.timeout(60000) })
     })
@@ -195,6 +197,58 @@ test(
     await item('App').press('ArrowRight')
     await item('Caller.cs').press('Enter')
     const callerFrame = page.frameLocator('iframe[name="App/Caller.cs"]')
+    await callerFrame.locator('.cm-content').waitFor()
+    const callerTab = page.frame({ name: 'App/Caller.cs' })
+    const code = texts['App/Caller.cs']
+    const line = code.split('\n').findIndex(line => line.includes('service.Greet'))
+    const dot = code.split('\n')[line].indexOf('.Greet')
+    const selectMember = () => callerTab.evaluate(({ line, dot }) => window.events.reveal({
+      range: { start: { line, character: dot }, end: { line, character: dot + '.Greet'.length } },
+    }), { line, dot })
+    const restoreCaller = () => callerTab.evaluate(text => window.replaceText(text), code)
+    await t.test('typing a dot opens Roslyn members on a fresh tab and typing a prefix narrows them', async () => {
+      await selectMember()
+      await page.keyboard.type('.')
+      const greet = callerTab.getByRole('option', { name: /Greet/ })
+      await greet.waitFor()
+      assert.equal(await callerTab.locator('#picker').isVisible(), false)
+      await callerTab.getByRole('option', { name: /ToString/ }).waitFor()
+      await page.keyboard.type('Gr')
+      await callerTab.getByRole('option', { name: /ToString/ }).waitFor({ state: 'detached' })
+      await greet.click()
+      await callerTab.waitForFunction(expected =>
+        [...document.querySelectorAll('.cm-content .cm-line')].map(line => line.textContent).join('\n').trim() === expected,
+        code.trim())
+    })
+    await t.test('conditional access opens members and moving the caret discards a pending result', async () => {
+      await selectMember()
+      await page.keyboard.type('?.')
+      await callerTab.getByRole('option', { name: /Greet/ }).waitFor()
+      await page.keyboard.press('Escape')
+      await restoreCaller()
+      await selectMember()
+      await callerTab.evaluate(() => {
+        const bridge = window.orca.plugin
+        const send = bridge.request
+        bridge.request = async (name, data) => {
+          const result = await send(name, data)
+          if (name === 'feature' && data.method === 'completion') {
+            bridge.request = send
+            await new Promise(resolve => { window.releaseMemberReply = resolve })
+          }
+          return result
+        }
+      })
+      await page.keyboard.type('.')
+      await callerTab.waitForFunction(() => !!window.releaseMemberReply)
+      await page.keyboard.press('Home')
+      await callerTab.evaluate(async () => {
+        window.releaseMemberReply()
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      })
+      assert.equal(await callerTab.locator('.cm-tooltip-autocomplete').count(), 0)
+      await restoreCaller()
+    })
     await bind('App/Caller.cs')
     await callerFrame.getByRole('button', { name: 'Quick Open', exact: true }).click()
     const search = callerFrame.getByRole('combobox', { name: 'Search files or symbols' })
@@ -242,7 +296,6 @@ test(
     await caller.locator('.cm-content').press('Control+Space')
     const suggestion = caller.getByRole('option', { name: /UnsavedGreeting/ })
     await suggestion.waitFor()
-    await page.keyboard.press('ArrowUp')
     await captures('completion', caller, '.cm-tooltip-autocomplete')
     await suggestion.click()
     await caller.waitForFunction(() =>

@@ -4,7 +4,7 @@ import { EditorView, keymap, hoverTooltip, hasHoverTooltips, closeHoverTooltips 
 import { toggleLineComment, toggleBlockComment } from '@codemirror/commands'
 import { autocompletion, startCompletion, snippet } from '@codemirror/autocomplete'
 import { setDiagnostics } from '@codemirror/lint'
-import { HighlightStyle, syntaxHighlighting, indentUnit } from '@codemirror/language'
+import { HighlightStyle, syntaxHighlighting, syntaxTree, indentUnit } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
@@ -191,16 +191,33 @@ const completionTypes = {
   25: 'type',
 }
 async function complete(ctx) {
-  if (session.readOnly || !bound) return null
-  const word = ctx.matchBefore(/[\w@]*/)
-  const member = ctx.pos > 0 && ctx.state.doc.sliceString(ctx.pos - 1, ctx.pos) === '.'
+  if (session.readOnly) return null
+  const word = ctx.matchBefore(/@?[\p{L}\p{Nl}\p{Nd}\p{M}\p{Pc}\p{Cf}]*/u)
+  const from = word?.from ?? ctx.pos
+  const member = from > 0 && ctx.state.doc.sliceString(from - 1, from) === '.'
   if (!ctx.explicit && !member && !word?.text) return null
+  if (!ctx.explicit && member) {
+    const token = syntaxTree(ctx.state).resolveInner(from, -1).name
+    if (token === '..' || /Comment|String|Content|CharacterLiteral/.test(token)) return null
+  }
   const abort = new AbortController()
   ctx.addEventListener('abort', () => abort.abort(), { onDocChange: true })
-  const items = await feature('completion', { position: at(ctx.state.doc, ctx.pos) }, abort.signal)
-  if (!items?.length || ctx.aborted) return null
+  const current = () => !ctx.aborted && !session.readOnly && ctx.state.doc === view.state.doc &&
+    view.state.selection.main.head === ctx.pos
+  if (!bound) {
+    if (!member && !ctx.explicit) return null
+    prepareOnDemand()
+    await autoConnection
+    if (!current()) return null
+    if (!bound && !$('picker').open) await prepareOnDemand(true)
+    if (!bound || !current()) return null
+  }
+  const typedDot = !ctx.explicit && member && from === ctx.pos
+  const context = typedDot ? { triggerKind: 2, triggerCharacter: '.' } : { triggerKind: 1 }
+  const items = await feature('completion', { position: at(ctx.state.doc, ctx.pos), context }, abort.signal)
+  if (!items?.length || !current()) return null
   return {
-    from: word?.from ?? ctx.pos,
+    from,
     options: items.map((item) => ({
       label: item.label,
       type: completionTypes[item.kind],
@@ -682,7 +699,7 @@ async function start() {
         indentUnit.of('    '),
         csharpLanguage,
         access.of(writable()),
-        autocompletion({ override: [complete] }),
+        autocompletion({ override: [complete], activateOnTypingDelay: 60 }),
         Prec.highest(
           keymap.of([
             {
@@ -847,15 +864,17 @@ async function start() {
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))
   })
   const preparation = new AbortController()
-  prepareOnDemand = () => {
-    if (autoConnection) return
+  let completionRetryHash
+  prepareOnDemand = (retry = false) => {
+    if (autoConnection && (!retry || completionRetryHash === diskHint.hash)) return autoConnection
+    if (retry) completionRetryHash = diskHint.hash
     document.removeEventListener('visibilitychange', prepareVisibleTab)
     if (!bound && diskHint.bytes) {
       const hint = diskHint
       autoConnection = (async () => {
         let response
         for (let attempt = 0; attempt < 2; attempt++) {
-          if (!(await call('prepare', hint, { signal: preparation.signal }))) return
+          if (!(await call('prepare', { ...hint, warm: !retry }, { signal: preparation.signal }))) return
           if (bound || preparation.signal.aborted || diskHint.hash !== hint.hash) return
           response = await call('autoBind', { hash: hint.hash })
           if (!response?.retry) break
@@ -869,6 +888,7 @@ async function start() {
         if (!preparation.signal.aborted) showError(error)
       })
     }
+    return autoConnection
   }
   function prepareVisibleTab() {
     if (!document.hidden) prepareOnDemand()

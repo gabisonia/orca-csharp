@@ -83,6 +83,7 @@ export class Roslyn {
           workspace: { configuration: true, workspaceFolders: true },
           textDocument: {
             completion: {
+              contextSupport: true,
               completionItem: {
                 snippetSupport: false,
                 labelDetailsSupport: true,

@@ -37,6 +37,8 @@ Syntax highlighting, commenting, and editing also work for standalone `.cs` and 
 
 ## Editor shortcuts
 
+In a C# project file, type `.` or `?.` after a receiver to see its available members. Keep typing to narrow the list, then press Enter or click a suggestion to insert it.
+
 | Action | Shortcut |
 | --- | --- |
 | Complete at cursor | Ctrl+Space |

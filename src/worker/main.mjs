@@ -221,7 +221,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       signal,
     })
   }
-  register('prepare', async (input, id, signal) => {
+  register('prepare', async ({ warm = true, ...input }, id, signal) => {
     if (tabs.has(id) || !input.hash) return
     preparing.get(id)?.abort()
     const previous = previews.get(id)
@@ -251,16 +251,19 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       if (!owner || cancelled()) return
       group = key(ws.id, owner.target)
       const cold = !servers.has(group)
-      server = await service({ ws, target: owner.target, group })
-      // A declaration lookup loads the solution and Roslyn's shared search
-      // indexes before the first workspace-symbol or implementation command.
-      if (cold)
-        await server.sendRequest(
-          'workspace/symbol',
-          { query: path.basename(file, path.extname(file)) },
-          signal,
-        )
-      if (cancelled() || servers.get(group) !== server) return
+      if (warm) {
+        server = await service({ ws, target: owner.target, group })
+        // Preload the declaration index while idle. An active completion can
+        // bind the verified file and request its members immediately.
+        if (cold)
+          await server.sendRequest(
+            'workspace/symbol',
+            { query: path.basename(file, path.extname(file)) },
+            signal,
+          )
+        if (servers.get(group) !== server) return
+      }
+      if (cancelled()) return
       const preview = { ws, group, file, owner, generation, membership, preferred, hint: input }
       previews.set(id, preview)
       expireLease(id, preview)
