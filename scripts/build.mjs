@@ -1,4 +1,5 @@
 import { build } from 'esbuild'
+import { csharpParser } from './csharp-parser.mjs'
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { dotnet, run } from '../src/worker/workspace.mjs'
@@ -8,6 +9,7 @@ const assets = [
   await build({
     ...shared,
     entryPoints: ['src/editor/main.js'],
+    plugins: [csharpParser],
     outfile: 'editor/bundle.js',
     format: 'esm',
     minify: true,

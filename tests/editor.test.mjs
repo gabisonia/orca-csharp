@@ -241,4 +241,36 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     }),
   )
   assert.equal(await caller.getByRole('button', { name: 'Restore Roslyn' }).isVisible(), true)
+  await t.test('awaited calls use the keyword color in both themes and local return types keep their type color', async () => {
+    const sample = [
+      'class Worker {',
+      '  async Task Run(Message msg) {',
+      '    await sink.Write(msg);',
+      '    await Save(msg);',
+      '    await Flush();',
+      '    await Save(msg, msg);',
+      '    await Publish(msg.Id);',
+      '  }',
+      '  void Other() {',
+      '    await MakeLocal() => default;',
+      '    static extern await Native(int arg);',
+      '  }',
+      '}',
+    ].join('\n')
+    await caller.evaluate(text => window.replace(text, true), sample)
+    for (const theme of ['light', 'dark']) {
+      const colors = await caller.evaluate(mode => {
+        document.documentElement.className = mode
+        const spans = [...document.querySelectorAll('.cm-line span')]
+        const color = el => getComputedStyle(el).color
+        return {
+          keyword: color(spans.find(el => el.textContent === 'void')),
+          type: color(spans.find(el => el.textContent === 'Task')),
+          awaits: spans.filter(el => el.textContent === 'await').map(color),
+        }
+      }, theme)
+      assert.notEqual(colors.keyword, colors.type)
+      assert.deepEqual(colors.awaits, [...Array(5).fill(colors.keyword), colors.type, colors.type], theme)
+    }
+  })
 })
