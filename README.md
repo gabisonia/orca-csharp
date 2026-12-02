@@ -1,6 +1,6 @@
 # C# for Orca
 
-A C# editor and Solution Explorer for Orca Desktop. Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. A local Roslyn language server provides completion, signature help, diagnostics, formatting, and navigation.
+A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. A local Roslyn language server provides completion, signature help, diagnostics, formatting, and navigation.
 
 ![Peek References showing the callers of a C# method, with Solution Explorer on the right](docs/peek-references.png)
 
