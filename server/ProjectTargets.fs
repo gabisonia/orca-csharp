@@ -74,24 +74,33 @@ let run () =
     let request = JsonSerializer.Deserialize<Request>(Console.In.ReadToEnd())
     let matches = matchesSource (Path.GetFullPath request.file)
     let membership = Dictionary<string, ResizeArray<string>>(pathComparer)
+    let sizes = Dictionary<string, int>()
     for solution in request.solutions do
         let parsed = SolutionFile.Parse(Path.GetFullPath solution)
-        for entry in parsed.ProjectsInOrder |> Seq.filter (fun p -> p.RelativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) do
+        let projects =
+            parsed.ProjectsInOrder
+            |> Seq.filter (fun entry -> entry.RelativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            |> Seq.toArray
+        sizes[solution] <- projects.Length
+        for entry in projects do
             let project = entry.AbsolutePath
             if not (membership.ContainsKey project) then membership.Add(project, ResizeArray())
             membership[project].Add solution
 
+    let targetFor project =
+        match membership.TryGetValue(Path.GetFullPath project) with
+        | true, solutions ->
+            solutions |> Seq.minBy (fun solution -> solution <> request.preferred, sizes[solution], solution)
+        | _ -> project
+
+    // The caller orders candidate projects by proximity to the file. An explicit
+    // Explorer or navigation context takes precedence, including for linked files.
+    let candidates = request.projects |> Array.map (fun project -> project, targetFor project)
+    let preferred, others = candidates |> Array.partition (fun (_, target) -> target = request.preferred)
     use collection = new ProjectCollection()
-    let results = Dictionary<string, {| project: string; display: string |}>()
-    for project in request.projects do
-        let targets =
-            match membership.TryGetValue(Path.GetFullPath project) with
-            | true, solutions -> solutions.ToArray()
-            | _ -> [| project |]
-        if targets |> Array.exists (results.ContainsKey >> not) &&
-           (isNull request.preferred || not (results.ContainsKey request.preferred)) then
-            match owner collection matches project with
-            | Some display ->
-                for target in targets do results.TryAdd(target, {| project = project; display = display |}) |> ignore
-            | None -> ()
-    Console.Write(JsonSerializer.Serialize results)
+    let selected =
+        Seq.append preferred others
+        |> Seq.tryPick (fun (project, target) ->
+            owner collection matches project
+            |> Option.map (fun display -> {| target = target; project = project; display = display |}))
+    Console.Write(JsonSerializer.Serialize selected)

@@ -112,7 +112,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   }
   const caller = await tab('Caller.cs')
   const editor = caller.locator('.cm-content')
-  await t.test('file confirmation resumes navigation after choosing a solution', async () => {
+  await t.test('file confirmation resumes navigation without a solution prompt', async () => {
     const key = process.platform === 'darwin' ? 'Meta+F12' : 'Control+F12'
     const offset = files['Caller.cs'].indexOf('Value')
     await caller.evaluate((offset) => window.events.reveal({ range: {
@@ -148,7 +148,6 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     }, files['Caller.cs'])
     finishLookup()
     targetsReply = undefined
-    await caller.getByRole('button', { name: 'Greetings.slnx' }).click()
     await caller.locator('#picker-message').filter({ hasText: 'No source implementations' }).waitFor()
     assert.deepEqual(positions, [{ line: 0, character: offset + 2 }])
     assert.ok((await caller.locator('#crumbs').getAttribute('title')).endsWith('Greetings.slnx'))

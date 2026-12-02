@@ -12,7 +12,7 @@ import {
   resolveFile,
   dotnet,
   run,
-  projectTargets,
+  findProjectTarget,
   solutionProjects,
   compileItems,
 } from '../src/worker/workspace.mjs'
@@ -69,12 +69,13 @@ test('solution membership, logical links and exclusions come from evaluated proj
     ['Caller.cs', 'Logical/Shared.cs'],
   )
   assert.deepEqual(items[1].path, 'Shared.cs')
-  assert.deepEqual(
-    [...(await projectTargets(root, index, 'Shared.cs', { toolDir: server }))],
-    [['Greetings.slnx', { project: 'App/App.csproj', display: 'Logical/Shared.cs' }]],
-  )
-  assert.equal((await projectTargets(root, index, 'App/Omitted.cs', { toolDir: server })).size, 0)
-  assert.equal((await projectTargets(root, index, 'Core/IGreeting.cs', { toolDir: server })).size, 2)
+  const targetFor = (file, target) => findProjectTarget(root, index, file, { toolDir: server, target })
+  assert.deepEqual(await targetFor('Shared.cs'), {
+    target: 'Greetings.slnx', project: 'App/App.csproj', display: 'Logical/Shared.cs',
+  })
+  assert.equal(await targetFor('App/Omitted.cs'), null)
+  assert.equal((await targetFor('Core/IGreeting.cs')).target, 'CoreOnly.slnx')
+  assert.equal((await targetFor('Core/IGreeting.cs', 'Greetings.slnx')).target, 'Greetings.slnx')
   // The other solution gains a linked source through an imported, framework-specific item.
   await symlink(path.join(root, 'Shared.cs'), path.join(root, 'Alias.cs'))
   await writeFile(path.join(root, 'Core/Links.props'), `<Project>
@@ -86,9 +87,11 @@ test('solution membership, logical links and exclusions come from evaluated proj
     <PropertyGroup><TargetFrameworks>net9.0;net10.0</TargetFrameworks></PropertyGroup>
     <Import Project="Links.props" />
   </Project>`)
-  const linked = await projectTargets(root, index, 'Shared.cs', { toolDir: server })
-  assert.equal(linked.size, 2)
-  assert.deepEqual(linked.get('CoreOnly.slnx'), { project: 'Core/Core.csproj', display: 'External/Shared.cs' })
+  assert.deepEqual(await targetFor('Shared.cs', 'CoreOnly.slnx'), {
+    target: 'CoreOnly.slnx', project: 'Core/Core.csproj', display: 'External/Shared.cs',
+  })
+  const standalone = await findProjectTarget(root, { ...index, solutions: [] }, 'Core/IGreeting.cs', { toolDir: server })
+  assert.equal(standalone.target, 'Core/Core.csproj')
   await run(dotnet(), ['new', 'sln', '--format', 'sln', '--name', 'Legacy'], { cwd: root })
   await run(dotnet(), ['sln', 'Legacy.sln', 'add', 'Core/Core.csproj'], { cwd: root })
   assert.deepEqual(await solutionProjects(root, await indexWorkspace(root), 'Legacy.sln'), [
@@ -244,6 +247,10 @@ test(
     }
     assert.equal(definition[0]?.path, 'Core/IGreeting.cs')
     assert.equal(definition[0].range.start.line, 5)
+    const loadedServer = runningServer
+    await call('caller', 'close')
+    await bind('caller', 'App/Caller.cs')
+    assert.equal(runningServer, loadedServer, 'switching tabs should reuse the loaded solution')
     await call('caller', 'open', definition[0])
     assert.equal(opened[0].path, 'Core/IGreeting.cs')
     await bind('unrelated', 'Core/Greetings.cs')

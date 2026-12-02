@@ -373,57 +373,49 @@ async function connect(afterBind, command) {
         status('No C# project contains ' + file.path)
         return
       }
-      const bind = async (target, step) => {
-        status('Loading ' + target)
-        if (syncing) await syncing.catch(() => {})
-        if (!step.active()) return
-        const response = await call('bind', { target })
-        bound = { path: file.path, target }
-        beginLease()
-        sent = -1
-        $('recover').hidden = true
-        $('connect').hidden = true
-        const parts = [
-          response.project
-            ?.split(/[\\/]/)
-            .pop()
-            .replace(/\.csproj$/i, '') || target,
-          ...(response.display || file.path).split(/[\\/]/),
-        ]
-        $('crumbs').replaceChildren(
-          ...parts.map((part) => {
-            const span = document.createElement('span')
-            span.title = span.textContent = part
-            return span
-          }),
-        )
-        $('crumbs').title = file.path + ' · ' + target
-        try {
-          await sync()
-          diagnostics(0)
-        } catch (e) {
-          recover(e)
-          return
-        }
-        if (!step.active()) return
-        status('')
-        if (afterBind) {
-          $('items').replaceChildren()
-          $('query').hidden = true
-          await afterBind(step)
-        } else {
-          step.finish()
-          reveal(response.range)
-          view.focus()
-        }
-      }
-      if (choices.length === 1) return bind(choices[0], step)
-      status('')
-      picker(
-        'Choose a solution or project',
-        choices.map((label) => ({ label })),
-        (row, nextStep) => bind(row.label, nextStep),
+      const target = choices[0]
+      status('Loading ' + target)
+      if (syncing) await syncing.catch(() => {})
+      if (!step.active()) return
+      const response = await call('bind', { target })
+      bound = { path: file.path, target }
+      beginLease()
+      sent = -1
+      $('recover').hidden = true
+      $('connect').hidden = true
+      const parts = [
+        response.project
+          ?.split(/[\\/]/)
+          .pop()
+          .replace(/\.csproj$/i, '') || target,
+        ...(response.display || file.path).split(/[\\/]/),
+      ]
+      $('crumbs').replaceChildren(
+        ...parts.map((part) => {
+          const span = document.createElement('span')
+          span.title = span.textContent = part
+          return span
+        }),
       )
+      $('crumbs').title = file.path + ' · ' + target
+      try {
+        await sync()
+        diagnostics(0)
+      } catch (e) {
+        recover(e)
+        return
+      }
+      if (!step.active()) return
+      status('')
+      if (afterBind) {
+        $('items').replaceChildren()
+        $('query').hidden = true
+        await afterBind(step)
+      } else {
+        step.finish()
+        reveal(response.range)
+        view.focus()
+      }
     },
     async (q) => rows(await list(q, false), q),
   )

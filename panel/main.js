@@ -198,7 +198,7 @@ async function refresh(solution, workspaceId) {
   const focused = tree.contains(document.activeElement)
   message.textContent = 'Loading…'
   try {
-    const next = await request('solutions', solution ? { solution, workspaceId } : {})
+    const next = await request('solutions', solution !== undefined ? { solution, workspaceId } : {})
     if (current !== generation) return
     model = next
     files = new Map()
@@ -214,13 +214,12 @@ async function refresh(solution, workspaceId) {
     }
     state = workspaces.get(key)
     picker.replaceChildren(
-      new Option('Choose a solution…', ''),
+      new Option('All projects', ''),
       ...model.solutions.map((s) => new Option(s, s)),
     )
     picker.value = model.solution || ''
-    picker.options[0].disabled = true
     picker.hidden = model.solutions.length <= 1
-    message.textContent = model.projects.length || (!picker.hidden && !model.solution) ? '' : 'No C# projects'
+    message.textContent = model.projects.length ? '' : 'No C# projects'
     render(false)
     await Promise.all(
       visible

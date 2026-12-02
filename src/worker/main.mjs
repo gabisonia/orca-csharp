@@ -10,7 +10,7 @@ import {
   resolveFile,
   run,
   compileItems,
-  projectTargets,
+  findProjectTarget,
   solutionProjects,
 } from './workspace.mjs'
 import { Roslyn } from './roslyn.mjs'
@@ -69,6 +69,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
           .map((t) => server.sync(t.uri, t.text)),
       )
     }
+    clearTimeout(server.idleTimer)
     await Promise.all([server.ready, server.replay])
     return server
   }
@@ -81,8 +82,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const server = servers.get(tab.group)
     await server?.closeDocument(tab.uri)
     if (![...tabs.values()].some((t) => t.group === tab.group) && server) {
-      servers.delete(tab.group)
-      server.stop()
+      // Orca may close one editor frame before connecting the destination tab.
+      clearTimeout(server.idleTimer)
+      server.idleTimer = setTimeout(() => {
+        if (servers.get(tab.group) !== server || [...tabs.values()].some((t) => t.group === tab.group)) return
+        servers.delete(tab.group)
+        server.stop()
+      }, 30000)
+      server.idleTimer.unref()
     }
   }
   async function locations(tab, response, server) {
@@ -134,9 +141,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         : null
     snapshot.projects = snapshot.solution
       ? await solutionProjects(ws.root, index, snapshot.solution)
-      : index.solutions.length
-        ? []
-        : index.projects
+      : index.projects
     const tree = treeStates.get(key(ws.id, snapshot.solution))
     return {
       tree: tree ? { selected: tree.selected, expanded: [...tree.expanded] } : null,
@@ -180,7 +185,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (!items.some((item) => item.path === input.path)) throw Error('Refresh this project.')
     await openFile(snapshot.ws, input.path, null, {
       project: input.project,
-      target: snapshot.solution || input.project,
+      target: snapshot.solution,
     })
   })
   register('files', async (input, id) => {
@@ -207,26 +212,25 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const choice = choices.get(id)
     if (!choice) throw Error('Refresh the workspace file list.')
     const lookup = (choice.lookup = Symbol())
-    choice.targets = null
+    choice.owner = null
     const file = await resolveFile(choice.ws.root, rel, /\.cs$/i)
     const jump = jumps.get(key(choice.ws.id, file))
     const hint = jump?.expires > Date.now() ? jump : null
-    const targets = await projectTargets(choice.ws.root, choice.index, path.relative(choice.ws.root, file), {
+    const owner = await findProjectTarget(choice.ws.root, choice.index, path.relative(choice.ws.root, file), {
       toolDir: serverDir,
       project: hint?.project,
-      target: hint?.target,
+      target: hint?.target ?? explorers.get(choice.ws.id)?.solution,
       signal,
     })
     if (signal?.aborted || choices.get(id) !== choice || lookup !== choice.lookup)
       throw Error('Project lookup cancelled.')
     choice.file = file
-    choice.targets = targets
-    if (targets.has(hint?.target)) return [hint.target]
-    return [...targets.keys()]
+    choice.owner = owner
+    return owner ? [owner.target] : []
   })
   register('bind', async ({ target }, id) => {
     const choice = choices.get(id)
-    if (!choice?.targets?.has(target)) throw Error('Choose a project or solution for this file.')
+    if (!choice?.owner || choice.owner.target !== target) throw Error('Refresh the current file connection.')
     const { ws, file } = choice
     await release(id)
     if ([...tabs.values()].some((t) => t.ws.id === ws.id && t.file === file))
@@ -241,7 +245,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       revision: -1,
     }
     tabs.set(id, tab)
-    return { workspaceId: ws.id, ...choice.targets.get(target), range: takeJump(tab) }
+    return { workspaceId: ws.id, ...choice.owner, range: takeJump(tab) }
   })
   function binding(id) {
     const tab = tabs.get(id)
@@ -366,7 +370,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   })
   register('close', (_, id) => release(id))
   return () => {
-    for (const server of servers.values()) server.stop()
+    for (const server of servers.values()) {
+      clearTimeout(server.idleTimer)
+      server.stop()
+    }
     servers.clear()
     tabs.clear()
   }

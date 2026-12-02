@@ -154,7 +154,7 @@ export async function roslynHostArgs(toolDir, signal) {
   ]
 }
 
-export async function projectTargets(root, index, relative, { toolDir, project, target, signal }) {
+export async function findProjectTarget(root, index, relative, { toolDir, project, target, signal }) {
   const proximity = (project) => {
     const dir = path.dirname(project)
     return inside(dir, relative) ? dir.length : -1
@@ -167,5 +167,5 @@ export async function projectTargets(root, index, relative, { toolDir, project, 
   const request = { file: relative, projects, solutions: index.solutions, preferred: target }
   lookup.child.stdin.end(JSON.stringify(request))
   const { stdout } = await lookup
-  return new Map(Object.entries(JSON.parse(stdout)))
+  return JSON.parse(stdout)
 }
