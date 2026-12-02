@@ -2,11 +2,12 @@ import path from 'node:path'
 import { watch } from 'node:fs'
 import { indexWorkspace } from './workspace.mjs'
 
-export function workspaceIndex(root) {
-  let index
+export function workspaceIndex(root, onRestore) {
+  let index, restoreTimer
   const state = {
     generation: 0,
     membership: 0,
+    restoreVersion: 0,
     invalidate(membership = false) {
       if (membership) state.membership++
       state.generation++
@@ -23,12 +24,22 @@ export function workspaceIndex(root) {
       return index
     },
     close() {
+      clearTimeout(restoreTimer)
       watcher?.close()
     },
   }
   let watcher
   try {
     watcher = watch(root, { recursive: true, persistent: false }, (event, name) => {
+      // NuGet updates one assets file per project. Reload once the writes settle.
+      if (name && path.basename(name) === 'project.assets.json') {
+        clearTimeout(restoreTimer)
+        restoreTimer = setTimeout(() => {
+          state.restoreVersion++
+          onRestore?.()
+        }, 500)
+        return
+      }
       if (name && /(?:^|[/\\])(?:\.git|\.orca|bin|obj|node_modules|packages)(?:[/\\]|$)/.test(name)) return
       const projectChange = !name || /\.(?:csproj|slnx?|props|targets)$/i.test(name)
       if (projectChange || event === 'rename' || /\.csx?$/i.test(name))

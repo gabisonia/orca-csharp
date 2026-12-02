@@ -357,10 +357,14 @@ test(
     await caller.locator('.cm-tooltip-hover').waitFor()
     await caller.locator('.cm-content').press('Escape')
     await caller.locator('.cm-tooltip-hover').waitFor({ state: 'detached' })
-    await caller.evaluate(
-      (text) => window.replaceText(text.replace('service.Greet("Orca")', '42')),
-      texts['App/Caller.cs'],
-    )
+    const restoredText = texts['App/Caller.cs']
+    const callLine = restoredText.split('\n').findIndex(line => line.includes('service.Greet'))
+    const expression = 'service.Greet("Orca")'
+    const start = restoredText.split('\n')[callLine].indexOf(expression)
+    await caller.evaluate(({ line, start, end }) => window.events.reveal({
+      range: { start: { line, character: start }, end: { line, character: end } },
+    }), { line: callLine, start, end: start + expression.length })
+    await page.keyboard.insertText('42')
     await caller.locator('.cm-lintRange-error').waitFor()
     for (const mode of ['light', 'dark']) {
       await caller.evaluate((mode) => {
@@ -387,6 +391,19 @@ test(
       assert.ok(ratio >= 3, mode + ' diagnostic contrast ' + ratio)
     }
     await captures('diagnostic', caller, '.cm-lintRange-error')
+    await t.test('undo, redo and host revert refresh Roslyn diagnostics on the restored text', async () => {
+      const editor = caller.locator('.cm-content')
+      const errors = caller.locator('.cm-lintRange-error')
+      const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+      await editor.press(mod + '+z')
+      await errors.waitFor({ state: 'detached' })
+      assert.ok((await editor.innerText()).includes(expression))
+      await editor.press(mod + '+Shift+z')
+      await errors.waitFor()
+      assert.equal(await errors.first().innerText(), '42')
+      await caller.evaluate(text => window.replaceText(text), restoredText)
+      await errors.waitFor({ state: 'detached' })
+    })
 
     await caller.evaluate(() =>
       window.events['editor.typography.changed']({

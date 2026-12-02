@@ -34,7 +34,11 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     searches = new Map(),
     lastTargets = new Map()
   function indexFor(ws) {
-    if (!indexes.has(ws.root)) indexes.set(ws.root, workspaceIndex(ws.root))
+    if (!indexes.has(ws.root)) {
+      indexes.set(ws.root, workspaceIndex(ws.root, () => {
+        for (const tab of tabs.values()) if (tab.ws.root === ws.root) post(tab, 'refresh', {})
+      }))
+    }
     return indexes.get(ws.root)
   }
   let stopped = false
@@ -55,9 +59,9 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     return jump?.expires > Date.now() ? jump.range : null
   }
   async function service(tab) {
-    const membership = indexFor(tab.ws).membership
+    const { membership, restoreVersion } = indexFor(tab.ws)
     let server = servers.get(tab.group)
-    if (server && server.membership !== membership) {
+    if (server && (server.membership !== membership || server.restoreVersion !== restoreVersion)) {
       servers.delete(tab.group)
       clearTimeout(server.idleTimer)
       server.stop()
@@ -80,6 +84,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         },
       })
       server.membership = membership
+      server.restoreVersion = restoreVersion
       servers.set(tab.group, server)
       server.replay = Promise.all(
         [...tabs.values()]

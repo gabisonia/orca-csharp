@@ -3,28 +3,15 @@ const tree = document.querySelector('#tree')
 const picker = document.querySelector('#solution')
 const message = document.querySelector('#message')
 const workspaces = new Map()
-const icons = {
-  solution: 'M2 4.5 5 2l4 4 4-4 1 1v10l-1 1-4-4-4 4-3-2.5 4-3.5z M10 8l2 2V6z',
-  project: 'M1.5 3.5h13v9h-13z M2 6h12 M6 8l-1.5 1.5L6 11 M10 8l1.5 1.5L10 11',
-  item: 'M3 1.5h6l4 4v9H3z M9 2v4h4',
-  folder: 'M1.5 4h5l1.5 2h6.5v7h-13z',
-}
-function iconFor(kind) {
-  const icon = document.createElement('span')
-  icon.className = 'icon ' + kind
+function iconFor(kind, expanded) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const icon = document.createElementNS(ns, 'svg')
+  icon.setAttribute('class', 'icon')
+  icon.setAttribute('viewBox', '0 0 16 16')
   icon.setAttribute('aria-hidden', 'true')
-  if (kind === 'file') icon.textContent = 'C#'
-  else {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('viewBox', '0 0 16 16')
-    const shape = document.createElementNS(svg.namespaceURI, 'path')
-    shape.setAttribute('d', icons[kind])
-    shape.setAttribute('fill', 'none')
-    shape.setAttribute('stroke', 'currentColor')
-    shape.setAttribute('stroke-linejoin', 'round')
-    svg.append(shape)
-    icon.append(svg)
-  }
+  const use = document.createElementNS(ns, 'use')
+  use.setAttribute('href', '#glyph-' + (kind === 'folder' && expanded ? 'folder-open' : kind))
+  icon.append(use)
   return icon
 }
 const basename = (path) => path.split(/[\\/]/).pop()
@@ -130,7 +117,7 @@ function render(focus = tree.contains(document.activeElement)) {
       if (branch) el.setAttribute('aria-expanded', state.expanded.has(row.key))
       el.style.paddingLeft = 6 + (row.level - 1) * 13 + 'px'
       const arrow = document.createElement('span'),
-        icon = iconFor(row.kind),
+        icon = iconFor(row.kind, state.expanded.has(row.key)),
         label = document.createElement('span')
       arrow.className = 'arrow'
       label.className = 'name'

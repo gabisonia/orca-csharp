@@ -3,7 +3,7 @@ import { EditorState, Compartment, Prec, Transaction } from '@codemirror/state'
 import { EditorView, keymap, hoverTooltip, hasHoverTooltips, closeHoverTooltips } from '@codemirror/view'
 import { toggleLineComment, toggleBlockComment } from '@codemirror/commands'
 import { autocompletion, startCompletion, snippet } from '@codemirror/autocomplete'
-import { setDiagnostics } from '@codemirror/lint'
+import { diagnosticCount, setDiagnostics, setDiagnosticsEffect } from '@codemirror/lint'
 import { HighlightStyle, syntaxHighlighting, syntaxTree, indentUnit } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
@@ -54,6 +54,7 @@ let view,
   sent = -1,
   syncing,
   diagTimer,
+  diagnosticVersion = 0,
   sigTimer,
   replacing = false,
   lease,
@@ -146,12 +147,13 @@ async function feature(method, params = {}, signal) {
   }
 }
 function diagnostics(delay = 350) {
+  const version = ++diagnosticVersion
   clearTimeout(diagTimer)
   if (!bound) return
   diagTimer = setTimeout(
     run(async () => {
       const report = await feature('diagnostic')
-      if (!report?.items) return
+      if (version !== diagnosticVersion || !report?.items) return
       const doc = view.state.doc
       view.dispatch(
         setDiagnostics(
@@ -682,6 +684,7 @@ const shortcut = (key, fn) => ({
     return true
   },
 })
+const restoresText = tr => tr.docChanged && (replacing || tr.isUserEvent('undo') || tr.isUserEvent('redo'))
 async function start() {
   session = await orca.document.session()
   diskHint = fileHint(session.value)
@@ -699,6 +702,9 @@ async function start() {
         indentUnit.of('    '),
         csharpLanguage,
         access.of(writable()),
+        EditorState.transactionExtender.of(tr => restoresText(tr) && diagnosticCount(tr.startState)
+          ? { effects: setDiagnosticsEffect.of([]) }
+          : null),
         autocompletion({ override: [complete], activateOnTypingDelay: 60 }),
         Prec.highest(
           keymap.of([
@@ -766,7 +772,7 @@ async function start() {
           if (!replacing) session.change(update.state.doc.sliceString(0, update.state.doc.length, eol))
           if (bound) {
             sync().catch(showError)
-            diagnostics()
+            diagnostics(update.transactions.some(restoresText) ? 0 : 350)
             clearTimeout(sigTimer)
             const head = update.state.selection.main.head
             if (head && /[(,]/.test(update.state.doc.sliceString(head - 1, head)))

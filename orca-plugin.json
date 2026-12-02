@@ -4,7 +4,7 @@
   "id": "csharp",
   "name": "C#",
   "description": "Edit C# with Roslyn completion, diagnostics and solution-wide navigation.",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "engines": { "orca": ">=1.4.285" },
   "main": "worker.mjs",
   "capabilities": [{ "kind": "workspace:read" }, { "kind": "workspace:write" }],

@@ -359,6 +359,19 @@ test(
       await call('caller', 'feature', { method: 'hover', revision: 0, params: { position } }),
       null,
     )
+    await t.test('changed NuGet assets refresh open tabs and reload their unsaved text', async () => {
+      const before = runningServer
+      const assets = path.join(root, 'App/obj/project.assets.json')
+      await sync('caller', original.replace('service.Greet("Orca")', '42'))
+      const start = posts.length
+      await writeFile(assets, await readFile(assets))
+      for (let i = 0; i < 100 && !posts.slice(start).some(p => p.panel === 'caller' && p.event === 'refresh'); i++)
+        await delay(50)
+      assert.ok(posts.slice(start).some(p => p.panel === 'caller' && p.event === 'refresh'))
+      const report = await feature('caller', 'diagnostic', {})
+      assert.notEqual(runningServer, before)
+      assert.ok(report.items.some(d => d.code === 'CS0029'))
+    })
     await t.test('edited project membership invalidates the connected owner', async () => {
       const project = path.join(root, 'App/App.csproj')
       await writeFile(project, (await readFile(project, 'utf8')).replace('</Project>',

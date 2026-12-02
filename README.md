@@ -33,7 +33,7 @@ Click the magnifier in the editor or Solution Explorer. Type a filename or part 
 
 ![Quick Open showing three Greet methods with their declaring types and paths](docs/quick-open.png)
 
-Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. For cross-project features, restore the solution's NuGet dependencies. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
+Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. If Roslyn underlines types from referenced projects in a fresh checkout, run `dotnet restore <project-or-solution>` in the workspace. The editor reloads the restored references and checks open buffers again, including unsaved edits. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
 
 ## Editor shortcuts
 
