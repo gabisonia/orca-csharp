@@ -17,13 +17,15 @@ npm run setup:server
 orca plugin install ./dist/csharp --json
 ```
 
-Run the approval command printed by Orca to enable the plugin. The worker uses workspace access to find projects and open source files in Orca tabs. Expanding a project evaluates its MSBuild configuration on your machine, so open projects you trust.
+Run the approval command printed by Orca to enable the plugin. The worker uses workspace access to find projects and open source files in Orca tabs. Opening C# files and expanding projects can evaluate MSBuild configuration on your machine, so open projects you trust.
 
 ## Open a project file
 
 1. Open a local workspace in Orca and select **Solution Explorer** in the right sidebar. A single solution opens automatically. When several solutions exist, the explorer shows all projects. You can filter the tree to a particular solution. In a workspace without a solution, the projects appear at the root.
 2. Expand a project and open a C# file. The tree uses the project's evaluated compile items, including linked files inside the workspace. Use **Refresh** after adding files or editing a project.
 3. Select the **C#** view if Orca shows Source. Click **Connect this file** and confirm the workspace-relative path. Orca supplies the tab's text without its path, so check the suggestion when files have identical contents. The editor finds the nearest project that compiles the file and uses its smallest containing solution by C# project count. A solution selected in the explorer takes precedence when it contains the file. Navigation between files carries the originating solution with it.
+
+While you read a C# tab that matches one workspace file, the plugin loads its solution and prepares Roslyn in the background. File confirmation connects the live editor buffer, including unsaved edits.
 
 Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. For cross-project features, restore the solution's NuGet dependencies. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
 

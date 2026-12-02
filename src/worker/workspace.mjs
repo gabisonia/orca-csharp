@@ -61,22 +61,25 @@ export async function indexWorkspace(root, includeSources = true) {
 
 export async function candidates(root, index, input, suggested = []) {
   const query = String(input.query || '').toLowerCase()
-  const matching = []
-  const others = []
-  for (const rel of new Set([...suggested, ...index.files])) {
-    if (!rel.toLowerCase().includes(query)) continue
-    const file = path.join(root, rel)
-    let matches = false
-    if (input.hash) {
-      // Only read files whose size can match after BOM and line-ending normalization.
-      const size = (await stat(file).catch(() => null))?.size
-      if (size >= input.bytes && size <= input.bytes + input.lines + 3) {
-        const safe = await resolveFile(root, rel, /\.csx?$/i).catch(() => null)
-        matches = safe && fileHint(await readFile(safe, 'utf8')).hash === input.hash
-      }
+  const paths = [...new Set([...suggested, ...index.files])].filter((rel) => rel.toLowerCase().includes(query))
+  if (!input.hash) return paths.slice(0, 100).map((path) => ({ path, matches: false }))
+
+  async function check(rel) {
+    const size = (await stat(path.join(root, rel)).catch(() => null))?.size
+    if (size >= input.bytes && size <= input.bytes + input.lines + 3) {
+      const file = await resolveFile(root, rel, /\.csx?$/i).catch(() => null)
+      if (file) return { path: rel, matches: fileHint(await readFile(file, 'utf8')).hash === input.hash }
     }
-    const group = matches ? matching : others
-    if (group.length < 100) group.push({ path: rel, matches: Boolean(matches) })
+    return { path: rel, matches: false }
+  }
+  const matching = [], others = []
+  // Keep the suggestion order while overlapping filesystem reads in large folders.
+  for (let offset = 0; offset < paths.length && matching.length < 100; offset += 32) {
+    const batch = await Promise.all(paths.slice(offset, offset + 32).map(check))
+    for (const row of batch) {
+      const group = row.matches ? matching : others
+      if (group.length < 100) group.push(row)
+    }
   }
   return [...matching, ...others].slice(0, 100)
 }

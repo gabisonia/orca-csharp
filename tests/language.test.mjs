@@ -236,7 +236,20 @@ test(
     await call('tree', 'openSource', { ...project, path: contents.items[0].path })
     assert.equal(opened.shift().path, 'App/Caller.cs')
     assert.deepEqual((await call('caller', 'files', { reset: true })).suggested, ['App/Caller.cs'])
+    const diskText = await readFile(path.join(root, 'App/Caller.cs'), 'utf8')
+    const hint = fileHint(diskText)
+    await writeFile(path.join(root, 'Duplicate.cs'), diskText)
+    assert.equal(await call('caller', 'prepare', hint), null)
+    assert.equal(runningServer, undefined)
+    await rm(path.join(root, 'Duplicate.cs'))
+    assert.equal(await call('caller', 'prepare', hint), true)
+    const preparedServer = runningServer
+    assert.equal(preparedServer.documents.size, 0, 'preparing a solution must not open an editor buffer')
+    const previewCaller = { panel: { id: 'caller' }, signal: AbortSignal.abort() }
+    assert.deepEqual(await handlers.get('lease')({}, previewCaller), { value: true })
+    assert.match((await handlers.get('sync')({}, previewCaller)).error, /Reconnect/)
     await bind('caller', 'App/Caller.cs')
+    assert.equal(runningServer, preparedServer)
     const original = texts.caller
     const position = { line: 4, character: original.split('\n')[4].indexOf('Greet("') + 2 }
     let definition

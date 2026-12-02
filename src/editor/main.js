@@ -400,21 +400,28 @@ async function connect(afterBind, command) {
       $('crumbs').title = file.path + ' · ' + target
       try {
         await sync()
-        diagnostics(0)
       } catch (e) {
         recover(e)
         return
       }
-      if (!step.active()) return
+      if (!step.active()) {
+        diagnostics(0)
+        return
+      }
       status('')
       if (afterBind) {
         $('items').replaceChildren()
         $('query').hidden = true
-        await afterBind(step)
+        try {
+          await afterBind(step)
+        } finally {
+          diagnostics(0)
+        }
       } else {
         step.finish()
         reveal(response.range)
         view.focus()
+        diagnostics(0)
       }
     },
     async (q) => rows(await list(q, false), q),
@@ -435,11 +442,11 @@ function beginLease() {
   lease?.abort()
   const controller = (lease = new AbortController())
   ;(async () => {
-    while (!controller.signal.aborted && bound) {
+    while (!controller.signal.aborted) {
       try {
         await call('lease', {}, { signal: controller.signal, timeoutMs: 55000 })
       } catch (e) {
-        if (!controller.signal.aborted) showError(e)
+        if (!controller.signal.aborted && bound) showError(e)
         break
       }
     }
@@ -751,9 +758,25 @@ async function start() {
     $('recover').hidden = !reason?.includes('dotnet tool restore')
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))
   })
+  const preparation = new AbortController()
+  function prepareVisibleTab() {
+    if (document.hidden) return
+    document.removeEventListener('visibilitychange', prepareVisibleTab)
+    if (!bound && diskHint.bytes) {
+      // Preparation is optional. A confirmed connection reports actionable errors.
+      call('prepare', diskHint, { signal: preparation.signal })
+        .then((ready) => {
+          if (ready && !bound && !preparation.signal.aborted) beginLease()
+        })
+        .catch(() => {})
+    }
+  }
+  document.addEventListener('visibilitychange', prepareVisibleTab, { signal: preparation.signal })
+  prepareVisibleTab()
   window.addEventListener(
     'pagehide',
     () => {
+      preparation.abort()
       bound = null
       lease?.abort()
       call('close').catch(() => {})

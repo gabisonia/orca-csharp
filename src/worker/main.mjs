@@ -23,11 +23,14 @@ let shutdown
 
 export function createWorker(orca, serverDir = toolDir, startServer = (options) => new Roslyn(options)) {
   const tabs = new Map(),
+    previews = new Map(),
     servers = new Map(),
     choices = new Map(),
     jumps = new Map(),
     explorers = new Map(),
     treeStates = new Map()
+  let preparing
+  let stopped = false
   const key = (...parts) => JSON.stringify(parts)
   const post = (tab, event, data) => orca.panels.post(event, data, { panel: tab.id })
   async function workspace() {
@@ -73,24 +76,29 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     await Promise.all([server.ready, server.replay])
     return server
   }
-  async function release(id) {
-    choices.delete(id)
-    const tab = tabs.get(id)
+  function retireWhenIdle(group, server) {
+    const idle = () => servers.get(group) === server &&
+      ![...tabs.values(), ...previews.values()].some((tab) => tab.group === group)
+    if (!server || !idle()) return
+    clearTimeout(server.idleTimer)
+    server.idleTimer = setTimeout(() => {
+      if (!idle()) return
+      servers.delete(group)
+      server.stop()
+    }, 30000)
+    server.idleTimer.unref()
+  }
+  async function release(id, clearChoice = true) {
+    if (clearChoice) choices.delete(id)
+    if (preparing?.id === id) preparing.cancelled = true
+    const tab = tabs.get(id) || previews.get(id)
     if (!tab) return
     clearTimeout(tab.expiry)
-    tabs.delete(id)
+    previews.delete(id)
+    const connected = tabs.delete(id)
     const server = servers.get(tab.group)
-    await server?.closeDocument(tab.uri)
-    if (![...tabs.values()].some((t) => t.group === tab.group) && server) {
-      // Orca may close one editor frame before connecting the destination tab.
-      clearTimeout(server.idleTimer)
-      server.idleTimer = setTimeout(() => {
-        if (servers.get(tab.group) !== server || [...tabs.values()].some((t) => t.group === tab.group)) return
-        servers.delete(tab.group)
-        server.stop()
-      }, 30000)
-      server.idleTimer.unref()
-    }
+    if (connected) await server?.closeDocument(tab.uri)
+    retireWhenIdle(tab.group, server)
   }
   async function locations(tab, response, server) {
     const output = []
@@ -188,6 +196,46 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       target: snapshot.solution,
     })
   })
+  async function ownerFor(ws, index, file, signal) {
+    const jump = jumps.get(key(ws.id, file))
+    const hint = jump?.expires > Date.now() ? jump : null
+    return findProjectTarget(ws.root, index, path.relative(ws.root, file), {
+      toolDir: serverDir,
+      project: hint?.project,
+      target: hint?.target ?? explorers.get(ws.id)?.solution,
+      signal,
+    })
+  }
+  register('prepare', async (input, id, signal) => {
+    if (preparing || tabs.has(id) || previews.has(id) || !input.hash) return
+    const task = (preparing = { id, cancelled: false })
+    const cancelled = () => task.cancelled || signal?.aborted || stopped
+    let group, server
+    try {
+      const ws = await workspace()
+      const index = await indexWorkspace(ws.root)
+      if (cancelled()) return
+      const matches = (await candidates(ws.root, index, input)).filter((row) => row.matches)
+      if (matches.length !== 1 || !/\.cs$/i.test(matches[0].path)) return
+      const file = await resolveFile(ws.root, matches[0].path, /\.cs$/i)
+      const owner = await ownerFor(ws, index, file, signal)
+      if (!owner || cancelled()) return
+      group = key(ws.id, owner.target)
+      const cold = !servers.has(group)
+      server = await service({ ws, target: owner.target, group })
+      // Reading document symbols loads the solution and the file's semantic
+      // model from disk. Only a confirmed tab can send didOpen or didChange.
+      if (cold) await server.request('documentSymbol', pathToFileURL(file).href, {}, signal)
+      if (cancelled() || servers.get(group) !== server) return
+      const preview = { group }
+      previews.set(id, preview)
+      expireLease(id, preview)
+      return true
+    } finally {
+      preparing = null
+      retireWhenIdle(group, server)
+    }
+  })
   register('files', async (input, id) => {
     let choice = choices.get(id)
     if (!choice || input.reset) {
@@ -214,14 +262,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const lookup = (choice.lookup = Symbol())
     choice.owner = null
     const file = await resolveFile(choice.ws.root, rel, /\.cs$/i)
-    const jump = jumps.get(key(choice.ws.id, file))
-    const hint = jump?.expires > Date.now() ? jump : null
-    const owner = await findProjectTarget(choice.ws.root, choice.index, path.relative(choice.ws.root, file), {
-      toolDir: serverDir,
-      project: hint?.project,
-      target: hint?.target ?? explorers.get(choice.ws.id)?.solution,
-      signal,
-    })
+    const owner = await ownerFor(choice.ws, choice.index, file, signal)
     if (signal?.aborted || choices.get(id) !== choice || lookup !== choice.lookup)
       throw Error('Project lookup cancelled.')
     choice.file = file
@@ -348,8 +389,15 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       cwd: serverDir,
     }).then(() => true),
   )
+  function expireLease(id, tab) {
+    tab.expiry = setTimeout(() => {
+      if ((tabs.get(id) || previews.get(id)) === tab)
+        release(id, false).catch((e) => orca.log(e.message))
+    }, 10000)
+    tab.expiry.unref()
+  }
   register('lease', async (_, id, signal) => {
-    const tab = binding(id)
+    const tab = previews.get(id) || binding(id)
     clearTimeout(tab.expiry)
     const token = (tab.lease = Symbol())
     await new Promise((resolve) => {
@@ -362,20 +410,20 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       signal.addEventListener('abort', finish, { once: true })
       if (signal.aborted) finish()
     })
-    if (tabs.get(id) === tab && tab.lease === token)
-      tab.expiry = setTimeout(() => {
-        release(id).catch((e) => orca.log(e.message))
-      }, 10000)
+    if ((tabs.get(id) || previews.get(id)) === tab && tab.lease === token) expireLease(id, tab)
     return true
   })
   register('close', (_, id) => release(id))
   return () => {
+    stopped = true
     for (const server of servers.values()) {
       clearTimeout(server.idleTimer)
       server.stop()
     }
     servers.clear()
+    for (const tab of [...tabs.values(), ...previews.values()]) clearTimeout(tab.expiry)
     tabs.clear()
+    previews.clear()
   }
 }
 export default function activate(orca) {
