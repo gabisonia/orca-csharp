@@ -154,7 +154,7 @@ function render(focus = tree.contains(document.activeElement)) {
       if (row.kind === 'project' || row.kind === 'solution') {
         const actions = document.createElement('span')
         actions.className = 'tree-actions'
-        for (const [action, label] of [['restore', 'Restore']]) {
+        for (const [action, label] of [['restore', 'Restore'], ['build', 'Build']]) {
           const button = document.createElement('button')
           button.textContent = label
           button.title = label + ' ' + row.path

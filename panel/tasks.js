@@ -3,10 +3,12 @@ export function taskOutput(request, section, currentWorkspace) {
   const problems = section.querySelector('div'), cancel = section.querySelector('button')
   let current = null, sequence = 0
   cancel.onclick = () => {
-    if (current) request('cancelTask', { token: current }).catch(error => { output.textContent = error.message })
+    if (current?.token) request('cancelTask', { token: current.token }).catch(error => { output.textContent = error.message })
   }
   return async function start(action, target, extra = {}) {
+    if (current?.workspaceId === currentWorkspace()) return
     const generation = ++sequence, workspaceId = currentWorkspace()
+    current = { workspaceId }
     const label = { restore: 'Restore', build: 'Build saved files', discover: 'Discover tests', test: 'Run tests' }[action]
     section.hidden = false
     title.textContent = label + ' · ' + target
@@ -15,14 +17,28 @@ export function taskOutput(request, section, currentWorkspace) {
     cancel.hidden = true
     try {
       const { token } = await request('startTask', { workspaceId, target, action, ...extra })
-      current = token
+      if (generation !== sequence) return
+      current.token = token
       cancel.hidden = false
       for (;;) {
         const result = await request('taskStatus', { token })
         if (sequence !== generation || currentWorkspace() !== workspaceId) return
         title.textContent = label + ' · ' + target + ' · ' + result.state
         output.textContent = result.output
-        if (result.state !== 'running') return result
+        if (result.state !== 'running') {
+          for (let offset = 0; offset < result.errorCount; offset += 40) {
+            const labels = await request('taskErrors', { token, offset })
+            if (sequence !== generation || currentWorkspace() !== workspaceId) return
+            labels.forEach((label, i) => {
+              const button = document.createElement('button')
+              button.textContent = label
+              button.onclick = () => request('openBuildError', { token, index: offset + i })
+                .catch(e => { output.textContent = e.message })
+              problems.append(button)
+            })
+          }
+          return { ...result, token }
+        }
         await new Promise(resolve => setTimeout(resolve, 300))
       }
     } catch (error) { if (sequence === generation) output.textContent = error.message }
