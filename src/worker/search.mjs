@@ -1,9 +1,10 @@
 import path from 'node:path'
-import { watch } from 'node:fs'
+import { lstatSync, watch } from 'node:fs'
 import { indexWorkspace } from './workspace.mjs'
 
 export function workspaceIndex(root, onRestore) {
-  let index, restoreTimer, activeRestores = 0
+  let index, knownSources, restoreTimer, activeRestores = 0
+  const sizes = new Map()
   const assets = new Set(), targets = new Set()
   function scheduleRestore() {
     clearTimeout(restoreTimer)
@@ -34,11 +35,17 @@ export function workspaceIndex(root, onRestore) {
         state.owners.clear()
       }
       state.generation++
+      sizes.clear()
       index = null
+      knownSources = null
     },
     read(fresh = false) {
       if (!index || fresh) {
-        const pending = indexWorkspace(root).catch((error) => {
+        if (fresh) sizes.clear()
+        const pending = indexWorkspace(root).then(inventory => {
+          if (index === pending) knownSources = new Set(inventory.files)
+          return { ...inventory, sizes }
+        }).catch((error) => {
           if (index === pending) index = null
           throw error
         })
@@ -62,10 +69,24 @@ export function workspaceIndex(root, onRestore) {
       }
       if (name && /\.nuget\.g\.(props|targets)$/i.test(name)) return
       if (name && /(?:^|[/\\])(?:\.git|\.orca|bin|obj|node_modules|packages)(?:[/\\]|$)/.test(name)) return
+      const source = name && /\.csx?$/i.test(name)
+      // Some watchers report a rewrite of an existing source file as a rename.
+      if (source && knownSources?.has(path.normalize(name))) {
+        let stillPresent = event === 'change'
+        if (!stillPresent) {
+          try { stillPresent = lstatSync(path.join(root, name), { throwIfNoEntry: false })?.isFile() }
+          catch { /* Rebuild if the entry cannot be inspected. */ }
+        }
+        if (stillPresent) {
+          sizes.delete(path.normalize(name))
+          state.generation++
+          return
+        }
+      }
       const projectChange = !name || /\.(?:csproj|slnx?|props|targets|projitems)$/i.test(name)
-      if (projectChange || event === 'rename' || /\.csx?$/i.test(name))
+      if (projectChange || event === 'rename' || source)
         state.invalidate(
-          projectChange || (event === 'rename' && (!path.extname(name) || /\.csx?$/i.test(name))),
+          projectChange || source || (event === 'rename' && !path.extname(name)),
         )
     })
     watcher.on('error', () => {
