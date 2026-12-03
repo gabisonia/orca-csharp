@@ -8,6 +8,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree, indentUnit } from '@cod
 import { tags } from '@lezer/highlight'
 import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
+import { semanticField, setSemantic, semanticMarks } from './semantic.js'
 import { quickOpen } from '../quick-open.js'
 import { fileHint } from '../file-hint.mjs'
 import { peekField, showPeek, closePeek } from './peek.js'
@@ -146,7 +147,22 @@ async function feature(method, params = {}, signal) {
     return null
   }
 }
+let semanticTimer, semanticRequest
+function colorViewport() {
+  clearTimeout(semanticTimer)
+  semanticRequest?.abort()
+  if (!bound) return
+  const controller = semanticRequest = new AbortController()
+  semanticTimer = setTimeout(async () => {
+    const doc = view.state.doc
+    const range = { start: at(doc, view.viewport.from), end: at(doc, view.viewport.to) }
+    const result = await feature('semanticTokens/range', { range }, controller.signal)
+    if (result?.legend && !controller.signal.aborted && doc === view.state.doc)
+      view.dispatch({ effects: setSemantic.of(semanticMarks(doc, result)) })
+  }, 160)
+}
 function diagnostics(delay = 350) {
+  colorViewport()
   const version = ++diagnosticVersion
   clearTimeout(diagTimer)
   if (!bound) return
@@ -712,6 +728,7 @@ async function start() {
         basicSetup,
         wrap.of([]),
         signatureField,
+        semanticField,
         peekField,
         syntaxHighlighting(colors),
         indentUnit.of('    '),
@@ -782,6 +799,7 @@ async function start() {
             clearTimeout(sigTimer)
             popupVersion++
           }
+          if (update.viewportChanged && !update.docChanged) colorViewport()
           if (!update.docChanged) return
           revision++
           if (!replacing) session.change(update.state.doc.sliceString(0, update.state.doc.length, eol))

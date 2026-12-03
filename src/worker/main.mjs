@@ -18,7 +18,7 @@ import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
 
 const navigation = new Set(['definition', 'implementation', 'references'])
-const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'formatting'])
+const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'formatting'])
 const toolDir = fileURLToPath(new URL('./server/', import.meta.url))
 let shutdown
 
@@ -464,6 +464,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const server = await service(tab)
     let result = await server.request(method, tab.uri, params, signal)
     if (revision !== tab.revision || tabs.get(id) !== tab) return null
+    if (method === 'semanticTokens/range' && result)
+      result = { data: result.data, legend: server.tokenLegend }
     if (navigation.has(method)) {
       const rows = [result || []]
         .flat()

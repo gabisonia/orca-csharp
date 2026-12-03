@@ -97,6 +97,7 @@ export class Roslyn {
         },
       })
       .then(({ capabilities }) => {
+        this.tokenLegend = capabilities.semanticTokensProvider?.legend?.tokenTypes || []
         this.resolveCompletions = capabilities.completionProvider?.resolveProvider
         return this.rpc.sendNotification('initialized', {})
       })

@@ -417,3 +417,10 @@ h2 {
     border-top: 1px solid var(--border);
   }
 }
+
+.cm-content .cs-sem-namespace { color: var(--code); }
+.cm-content :is(.cs-sem-class,.cs-sem-enum,.cs-sem-interface,.cs-sem-struct,.cs-sem-typeParameter) { color: var(--type); }
+.cm-content .cs-sem-method { color: var(--function); }
+.cm-content .cs-sem-field { color: light-dark(#70541c, #d6bd91); }
+.cm-content .cs-sem-parameter { color: light-dark(#144674, #9cdcfe); }
+.cm-content .cs-sem-property { color: light-dark(#6b416f, #d7aedb); }
