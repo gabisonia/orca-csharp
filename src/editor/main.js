@@ -315,6 +315,8 @@ function picker(title, rows, choose, search) {
   $('dismiss').onclick = dismiss
   $('picker-message').textContent = ''
   $('heading').textContent = title
+  input.placeholder = title === 'Go to Symbol in File' ? 'Filter symbols in this file' : 'Filter by workspace path'
+  input.setAttribute('aria-label', input.placeholder)
   input.hidden = !search
   input.value = ''
   const paint = (items) => {
@@ -666,6 +668,24 @@ async function signature() {
   if (view.state.selection.main.head !== pos || version !== popupVersion) return
   view.dispatch({ effects: setSignature.of(signatureTip(pos, result)) })
 }
+async function fileOutline() {
+  if (!bound) return connect(fileOutline, 'File outline')
+  const doc = view.state.doc
+  const symbols = await feature('documentSymbol')
+  if (!symbols || doc !== view.state.doc) return
+  const rows = []
+  function collect(symbol, parents) {
+    const label = [...parents, symbol.name].join(' › ')
+    rows.push({ label, range: symbol.selectionRange || symbol.location?.range || symbol.range })
+    for (const child of symbol.children || []) collect(child, [...parents, symbol.name])
+  }
+  for (const symbol of symbols) collect(symbol, [])
+  picker('Go to Symbol in File', rows, (row, step) => {
+    if (doc !== view.state.doc) throw Error('The document changed. Open the outline again.')
+    step.finish()
+    reveal(row.range)
+  }, query => rows.filter(row => row.label.toLowerCase().includes(query.toLowerCase())))
+}
 function openSearch() {
   quickOpen(async (name, input, options) => {
     if (name === 'search' && input.query.startsWith('#') && !bound) {
@@ -683,6 +703,7 @@ const actions = [
   ['Peek Definition', () => navigate('definition', 'Definition', true)],
   ['Quick Open…', openSearch],
   ['Show Signature', signature],
+  ['Go to Symbol in File…', fileOutline],
   ['Quick Fix…', quickFix],
   ['Format Document', format],
   ['Toggle Line Comment', () => !session.readOnly && toggleLineComment(view)],
@@ -785,6 +806,7 @@ async function start() {
                 return true
               },
             },
+            shortcut('Mod-Shift-o', fileOutline),
             shortcut('Mod-.', quickFix),
             shortcut('F12', actions[0][1]),
             shortcut('Mod-F12', actions[1][1]),

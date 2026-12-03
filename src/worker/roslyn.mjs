@@ -82,6 +82,7 @@ export class Roslyn {
           general: { positionEncodings: ['utf-16'] },
           workspace: { configuration: true, workspaceFolders: true },
           textDocument: {
+            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
             completion: {
               contextSupport: true,
               completionItem: {
