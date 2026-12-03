@@ -29,6 +29,23 @@ let readOnly handler (actor: MailboxProcessor<ServerEvent>) (request: JsonRpcReq
         actor.Post(LeaveRequestContext(request.RequestOrdinal, update))
 }
 
+type WarmProjectParams = { Project: string }
+
+let warmProject (context: RequestContext) (p: WarmProjectParams) = async {
+    let! folders = context.GetWorkspaceFolderList()
+    let! ct = Async.CancellationToken
+    for folder in folders do
+        let! _, solution = context.LoadWorkspaceFolder(folder.Uri)
+        match solution with
+        | Some loaded ->
+            for project in loaded.Projects do
+                if project.FilePath = p.Project then
+                    let! _ = project.GetCompilationAsync(ct) |> Async.AwaitTask
+                    ()
+        | None -> ()
+    return true, LspWorkspaceUpdate.Empty
+}
+
 let startServer args =
     let solution = args |> Array.tryHead
     let config = { CSharpConfiguration.Default with solutionPathOverride = solution }
@@ -42,6 +59,7 @@ let startServer args =
         let calls, notifications = Server.configureRpcTransport config actor rpc
         calls
         |> Map.add "textDocument/implementation" (readOnly Implementation.handle actor)
+        |> Map.add "orca/warmProject" (readOnly warmProject actor)
         |> Map.add "orca/memberCompletion" (readOnly MemberCompletion.handle actor)
         |> Map.add "orca/memberInfo" (readOnly MemberCompletion.info actor)
         |> Map.add "workspace/symbol" (readOnly WorkspaceSymbols.handle actor), notifications)

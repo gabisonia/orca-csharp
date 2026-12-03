@@ -190,6 +190,7 @@ function render(focus = tree.contains(document.activeElement)) {
         el.append(retry)
       }
       el.onfocus = () => {
+        if (row.kind === 'project' && state.selected !== row.key) warmProject(row)
         if (state.selected !== row.key) remember({ selected: row.key })
         state.selected = row.key
         highlightBranch(row)
@@ -279,6 +280,10 @@ function loadProject(project) {
     return items
   })
 }
+function warmProject(row) {
+  void request('warmProject', { workspaceId: model.workspaceId, solution: row.solution, project: row.path })
+    .catch(() => {}) // The editor retries startup on demand.
+}
 async function activate(row) {
   const current = generation
   if (row.kind === 'file' || row.kind === 'item') {
@@ -293,7 +298,10 @@ async function activate(row) {
   }
   if (row.kind !== 'project' && row.kind !== 'dependencies' && !row.children.length) return
   if (state.expanded.has(row.key)) state.expanded.delete(row.key)
-  else state.expanded.add(row.key)
+  else {
+    state.expanded.add(row.key)
+    if (row.kind === 'project') warmProject(row)
+  }
   remember(state.expanded.has(row.key) ? { expanded: row.key } : { collapsed: row.key })
   render(true)
   await loadVisible()

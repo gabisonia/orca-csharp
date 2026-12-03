@@ -224,6 +224,28 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       )
     return { snapshot, items: await snapshot.contents.get(project) }
   }
+  function explorerTarget(snapshot, project, solution) {
+    const target = solution || snapshot.solution
+    if (target && !snapshot.layouts.get(target)?.projects?.some(entry => entry.path === project))
+      throw Error('Refresh this solution.')
+    return target || project
+  }
+  register('warmProject', async ({ workspaceId, project, solution }, id) => {
+    const snapshot = explorers.get(workspaceId)
+    if (snapshot?.id !== id || !snapshot.projects?.includes(project)) return
+    const target = explorerTarget(snapshot, project, solution)
+    const group = key(workspaceId, target)
+    const server = await service({ ws: snapshot.ws, group, target })
+    try {
+      server.warming ??= server.sendRequest('orca/warmProject', { project: path.join(snapshot.ws.root, project) })
+      await server.warming
+    } catch (error) {
+      server.warming = null
+      throw error
+    } finally {
+      retireWhenIdle(group, server)
+    }
+  })
   register('projectDependencies', async ({ workspaceId, project }) => {
     const ws = await workspace()
     if (workspaceId !== ws.id || !explorers.get(ws.id)?.projects.includes(project))
