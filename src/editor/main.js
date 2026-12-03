@@ -11,6 +11,7 @@ import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
 import { semanticField, setSemantic, semanticMarks } from './semantic.js'
 import { hintField, setHints, hintWidgets } from './inlay.js'
+import { testGutter, setTests } from './tests.js'
 import { debugGutter, renderDebugger } from './debug.js'
 import { countField, setCounts, referenceWidgets } from './references.js'
 import { quickOpen } from '../quick-open.js'
@@ -253,6 +254,7 @@ function colorViewport() {
 }
 function diagnostics(delay = 350) {
   colorViewport()
+  scheduleTestMarkers()
   const version = ++diagnosticVersion
   clearTimeout(diagTimer)
   if (!bound) return
@@ -884,6 +886,38 @@ function openSearch() {
     return call(name, input, options)
   })
 }
+let testTimer, testRequest
+function scheduleTestMarkers() {
+  clearTimeout(testTimer)
+  testRequest?.abort()
+  if (!bound) return
+  const controller = testRequest = new AbortController()
+  testTimer = setTimeout(async () => {
+    const doc = view.state.doc
+    if (!doc.toString().includes('[')) return
+    const rows = await feature('testDeclarations', {}, controller.signal)
+    if (rows && doc === view.state.doc && !controller.signal.aborted) view.dispatch({ effects: setTests.of(rows) })
+  }, 650)
+}
+function testActions(row) {
+  const scope = bound, version = revision
+  const options = [{ label: row.isClass ? 'Run test class' : 'Run test', action: 'test' }]
+  if (!row.isClass) options.push({ label: 'Debug test', action: 'debugTest' })
+  picker(row.name, options, async (choice, step) => {
+    if (bound !== scope || version !== revision) throw Error('The source changed. Select the test again.')
+    step.finish()
+    const { token } = await call('startTask', { workspaceId: scope.workspaceId, target: scope.project, action: choice.action, methods: row.methods })
+    status('Running ' + row.name + '…')
+    while (bound === scope) {
+      const result = await call('taskStatus', { token })
+      if (result.state !== 'running') {
+        status(row.name + ' · ' + result.state + ' · ' + result.testCount + ' test results')
+        return
+      }
+      await new Promise(resolve => setTimeout(resolve, 300))
+    }
+  })
+}
 async function debugCommand(command, frame) {
   if (!bound) return connect(() => debugCommand(command, frame), 'Debug')
   await call('debugCommand', { command, frame }, { timeoutMs: 120000 })
@@ -990,7 +1024,7 @@ async function start() {
         highlightSelectionMatches({ wholeWords: true }),
         wrap.of([]),
         signatureField,
-        semanticField, hintField, countField, debugGutter(run(toggleBreakpoint)),
+        semanticField, hintField, countField, debugGutter(run(toggleBreakpoint)), testGutter(testActions),
         peekField,
         syntaxHighlighting(colors),
         indentUnit.of('    '),

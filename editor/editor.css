@@ -444,3 +444,5 @@ h2 {
 .cs-breakpoints { cursor: pointer; color: var(--error); min-width: 1em; }
 #debugger { border-top: 1px solid var(--border); background: var(--sidebar); padding: 5px; max-height: 32vh; overflow: auto; }
 #debugger pre { white-space: pre-wrap; font: .9em var(--mono); }
+
+.cs-tests { cursor: pointer; color: var(--type); }

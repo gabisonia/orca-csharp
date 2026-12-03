@@ -137,12 +137,33 @@ function render(focus = tree.contains(document.activeElement)) {
   roots.forEach((row) => add(row, 1))
   collapseButton.disabled = !visible.length
   const selected = visible.find((row) => row.key === state.selected) || visible[0]
-  const add = document.querySelector('#add-item')
+  const row = selected
+  const commandsAvailable = row?.kind === 'solution' || row?.kind === 'project'
+  document.querySelector('#more-tools').hidden = !commandsAvailable
+  if (commandsAvailable) {
+    const more = document.querySelector('#more-project')
+    more.replaceChildren()
+    more.setAttribute('aria-label', 'More project commands')
+    more.add(new Option('More…', ''))
+    const commands = [['Clean', 'clean'], ['Rebuild', 'rebuild']]
+    if (row.kind === 'project') commands.push(['Watch', 'watch'], ['NuGet packages…', 'packages'], ['Set startup project…', 'startup'])
+    for (const [label, value] of commands) more.add(new Option(label, value))
+    more.onclick = more.onkeydown = event => event.stopPropagation()
+    more.onchange = () => {
+      const action = more.value
+      more.value = ''
+      if (action === 'packages') managePackages(request, { workspaceId: model.workspaceId, project: row.path },
+        () => refresh(undefined, undefined, true)).catch(error => { message.textContent = error.message })
+      else if (action === 'startup') startup(row.path).catch(error => { message.textContent = error.message })
+      else if (action) startTask(action, row.path)
+    }
+  }
+  const addButton = document.querySelector('#add-item')
   const project = selected?.kind === 'project' ? selected.path : selected?.project
   const canAdd = selected && (selected.kind === 'project' || selected.kind === 'solution' ||
     selected.directory || selected.solutionFolder)
-  add.disabled = !canAdd
-  add.onclick = () => addDialog(request, { workspaceId: model.workspaceId, solution: selected.solution,
+  addButton.disabled = !canAdd
+  addButton.onclick = () => addDialog(request, { workspaceId: model.workspaceId, solution: selected.solution,
     project, folder: selected.directory || selected.solutionFolder }, async result => {
     await refresh(undefined, undefined, true)
     if (result.path) { setActiveFile(result); await revealActiveFile() }
@@ -177,22 +198,6 @@ function render(focus = tree.contains(document.activeElement)) {
           button.onkeydown = event => event.stopPropagation()
           actions.append(button)
         }
-        const more = document.createElement('select')
-        more.setAttribute('aria-label', 'More project commands')
-        more.add(new Option('More…', ''))
-        const commands = [['Clean', 'clean'], ['Rebuild', 'rebuild']]
-        if (row.kind === 'project') commands.push(['Watch', 'watch'], ['NuGet packages…', 'packages'], ['Set startup project…', 'startup'])
-        for (const [label, value] of commands) more.add(new Option(label, value))
-        more.onclick = more.onkeydown = event => event.stopPropagation()
-        more.onchange = () => {
-          const action = more.value
-          more.value = ''
-          if (action === 'packages') managePackages(request, { workspaceId: model.workspaceId, project: row.path },
-            () => refresh(undefined, undefined, true)).catch(error => { message.textContent = error.message })
-          else if (action === 'startup') startup(row.path).catch(error => { message.textContent = error.message })
-          else if (action) startTask(action, row.path)
-        }
-        actions.append(more)
         el.append(actions)
       }
       const cache = row.kind === 'project' ? files : row.kind === 'dependencies' ? dependencies : null

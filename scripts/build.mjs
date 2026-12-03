@@ -19,6 +19,7 @@ const assets = [
     entryPoints: ['src/worker/main.mjs'],
     outfile: 'worker.mjs',
     platform: 'node',
+    alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' },
     format: 'esm',
     banner: {
       js: "import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);",

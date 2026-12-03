@@ -18,6 +18,7 @@
     <Compile Include="Implementation.fs" />
     <Compile Include="WorkspaceSymbols.fs" />
     <Compile Include="MemberCompletion.fs" />
+    <Compile Include="TestDeclarations.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 </Project>

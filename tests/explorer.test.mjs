@@ -60,6 +60,7 @@ test(
     for (const file of ['App/Caller.cs', 'Core/IGreeting.cs', 'Core/Greetings.cs'])
       texts[file] = await readFile(path.join(root, file), 'utf8')
     texts['Shared.cs'] = await readFile(path.join(root, 'Shared.cs'), 'utf8')
+    texts['Tests/Checks.cs'] = await readFile(new URL('./vstest-fixture/Checks.cs', import.meta.url), 'utf8')
     texts['Caller.cs'] = texts['App/Caller.cs']
     texts['Script.csx'] = 'System.Console.WriteLine(1);'
     await writeFile(path.join(root, 'Script.csx'), texts['Script.csx'])
@@ -725,10 +726,10 @@ test(
     await panel.goto(origin + '/panel/index.html')
     await item('Shared.cs').waitFor()
     assert.equal(await item('IGreeting.cs').getAttribute('aria-selected'), 'true')
-    await panel.getByRole('combobox').selectOption('CoreOnly.slnx')
+    await panel.getByLabel('Choose a solution').selectOption('CoreOnly.slnx')
     await item('CoreOnly.slnx').waitFor()
     assert.equal(await item('App').count(), 0)
-    await panel.getByRole('combobox').selectOption('')
+    await panel.getByLabel('Choose a solution').selectOption('')
     await item('Greetings.slnx').waitFor()
     await item('CoreOnly.slnx').press('ArrowRight')
     await item('Empty').waitFor()
@@ -802,6 +803,13 @@ test(
         await testPanel.evaluate(mode => document.documentElement.className = mode, mode)
         assert.ok(await testPanel.getByRole('button', { name: /Passed · Demo.Checks.Works/ }).isVisible())
       }
+      await item('Suite').click()
+      await item('Checks.cs').click()
+      const checks = await bind('Tests/Checks.cs')
+      await checks.getByTitle('Run or debug Works').click()
+      await checks.getByRole('button', { name: 'Run test', exact: true }).click()
+      await checks.locator('#status').filter({ hasText: 'Works · passed · 1 test results' }).waitFor()
+
     })
     assert.deepEqual(errors, [])
   },

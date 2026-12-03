@@ -73,7 +73,7 @@ Use **Quick Fix** on an unresolved type to choose a namespace or on an unused im
 - **Problems** groups diagnostics for open C# buffers by file and severity. Select one to open its source range.
 - In **Solution Explorer**, select a project or solution row and choose **Restore** or **Build**. Under **More…**, choose **Clean** or **Rebuild** for either target, or **Watch** to rebuild a project when its saved files change. The output shows the target and command status. Build reads saved files. Click a compiler diagnostic to open its location, or choose **Cancel** while a command is running.
 - Choose **More… → Set startup project…** on an executable project, select a launch profile, and run it. The Run button in the Explorer toolbar reuses the saved selection for that workspace. **Stop** ends the process.
-- In **Test Explorer**, select a VSTest-compatible project and choose **Discover tests**. Click a test to run it, or use **Run project tests**. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
+- In **Test Explorer**, select a VSTest-compatible project and choose **Discover tests**. Choose **Discover workspace** to group tests by project and class. Repeat discovery after adding or renaming tests. Click a test to run it, choose **Debug** to stop on its breakpoints, or use **Run project tests**. The C# gutter also has Run actions beside test classes and Run/Debug beside test methods. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
 
 ## Managed debugging
 

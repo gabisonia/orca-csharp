@@ -60,6 +60,7 @@ let startServer args =
         calls
         |> Map.add "textDocument/implementation" (readOnly Implementation.handle actor)
         |> Map.add "orca/externalDefinition" (readOnly ExternalDefinition.handle actor)
+        |> Map.add "orca/testDeclarations" (readOnly TestDeclarations.handle actor)
         |> Map.add "orca/warmProject" (readOnly warmProject actor)
         |> Map.add "orca/memberCompletion" (readOnly MemberCompletion.handle actor)
         |> Map.add "orca/memberInfo" (readOnly MemberCompletion.info actor)

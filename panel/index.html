@@ -148,6 +148,8 @@
       dialog label { display: grid; gap: 4px; margin: 8px 0; }
       dialog [hidden] { display: none; }
       dialog input, dialog select { width: 100%; }
+      #more-tools { position: relative; cursor: pointer; }
+      #more-project { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
     </style>
   </head>
   <body>
@@ -180,6 +182,9 @@
     </svg>
     <header>
       <h1 aria-label="Solution Explorer"><span class="qualifier">Solution </span>Explorer</h1>
+      <label id="more-tools" title="More project commands" hidden>•••
+        <select id="more-project" aria-label="More project commands"></select>
+      </label>
       <button id="run-startup" aria-label="Run startup project" title="Run startup project">▷</button>
       <button id="add-item" aria-label="Add project or file" title="Add project or file" disabled>+</button>
       <button id="quick" aria-label="Quick Open" title="Quick Open"><i class="search-icon"></i></button>

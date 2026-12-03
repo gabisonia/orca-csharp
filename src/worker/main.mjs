@@ -24,7 +24,7 @@ import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
 
 const navigation = new Set(['definition', 'implementation', 'references'])
-const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'inlayHint', 'referenceCounts', 'codeAction', 'documentSymbol', 'formatting'])
+const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'inlayHint', 'referenceCounts', 'testDeclarations', 'codeAction', 'documentSymbol', 'formatting'])
 const toolDir = fileURLToPath(new URL('./server/', import.meta.url))
 let shutdown
 
@@ -248,7 +248,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   const startups = new Map()
   const debuggerService = managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups })
   const stopTasks = projectTasks({
-    startups,
+    startups, attachTest: debuggerService.attachTest,
     register, workspace, explorers, indexFor, openFile,
     onRestoreStart: ws => indexFor(ws).beginRestore(),
     onRestore: (ws, target) => { if (!stopped) indexFor(ws).endRestore(target) },
@@ -684,7 +684,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     await checkMembership(tab)
     const server = await service(tab)
     const memberList = method === 'completion' && params.context?.triggerCharacter === '.'
-    let result = method === 'referenceCounts' ? await referenceCounts(id, tab, server, params.range, signal) : memberList
+    let result = method === 'testDeclarations' ? await server.sendRequest('orca/testDeclarations', { textDocument: { uri: tab.uri } }, signal) :
+      method === 'referenceCounts' ? await referenceCounts(id, tab, server, params.range, signal) : memberList
       ? await server.sendRequest('orca/memberCompletion', { ...params, textDocument: { uri: tab.uri } }, signal)
       : await server.request(method, tab.uri, params, signal)
     if (revision !== tab.revision || tabs.get(id) !== tab) return null

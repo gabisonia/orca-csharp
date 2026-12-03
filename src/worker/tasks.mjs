@@ -7,7 +7,7 @@ import { testResults } from './test-results.mjs'
 import { createInterface } from 'node:readline'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { dotnet, resolveFile } from './workspace.mjs'
+import { dotnet, resolveFile, run as runCli } from './workspace.mjs'
 
 function terminate(child) {
   if (!child?.pid) return
@@ -23,13 +23,42 @@ function terminate(child) {
     timer.unref()
   }
 }
-export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore, startups = new Map() }) {
+async function testHostChild(pid, runner) {
+  const visited = new Set()
+  let current = pid
+  while (Number.isSafeInteger(current) && current > 1 && !visited.has(current)) {
+    visited.add(current)
+    const { stdout } = process.platform === 'win32'
+      ? await runCli('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        '(Get-CimInstance Win32_Process -Filter "ProcessId=' + current + '").ParentProcessId'])
+      : await runCli('ps', ['-o', 'ppid=', '-p', String(current)])
+    current = Number(stdout.trim())
+    if (current === runner) return pid
+  }
+  throw Error('VSTest did not report a child of the selected test run.')
+}
+export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore, attachTest, startups = new Map() }) {
   const runs = new Map()
-  const discoveries = new Map()
+  const discoveries = new Map(), failures = new Map()
   register('launchProfiles', async ({ workspaceId, target }) => {
     const ws = await workspace()
     if (ws.id !== workspaceId || !(await indexFor(ws).read()).projects.includes(target)) throw Error('Select a workspace project.')
     return Object.keys(await launchSettings(ws.root, target))
+  })
+  register('workspaceTestProjects', async (_, _id, signal) => {
+    const ws = await workspace()
+    const { projects } = await indexFor(ws).read()
+    const tests = []
+    for (let i = 0; i < projects.length; i += 4) {
+      await Promise.all(projects.slice(i, i + 4).map(async project => {
+        const file = await resolveFile(ws.root, project, /\.csproj$/i)
+        const { stdout } = await runCli(dotnet(), ['msbuild', file, '-nologo', '-getProperty:IsTestProject', '-getItem:PackageReference'], { cwd: ws.root, signal })
+        const result = JSON.parse(stdout)
+        if (result.Properties.IsTestProject?.toLowerCase() === 'true' ||
+            result.Items.PackageReference.some(p => p.Identity.toLowerCase() === 'microsoft.net.test.sdk')) tests.push(project)
+      }))
+    }
+    return { workspaceId: ws.id, projects: tests.sort() }
   })
   register('testProjects', async () => {
     const ws = await workspace()
@@ -37,18 +66,19 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     return { workspaceId: ws.id, projects: [...projects].sort((a,b) =>
       Number(/test/i.test(b)) - Number(/test/i.test(a)) || a.localeCompare(b)) }
   })
-  register('startTask', async ({ workspaceId, target, action, test, profile }, id) => {
+  register('startTask', async ({ workspaceId, target, action, test, methods, profile }, id) => {
     const ws = await workspace()
     const snapshot = explorers.get(ws.id)
-    const testing = action === 'discover' || action === 'test'
+    const testing = ['discover', 'test', 'debugTest'].includes(action)
     const allowed = testing || action === 'run' ? (await indexFor(ws).read()).projects.includes(target) :
       snapshot?.projects.includes(target) || snapshot?.layouts.has(target)
     if (ws.id !== workspaceId || !allowed)
       throw Error('Select a project or solution in this workspace.')
     if (!testing && !['restore', 'build', 'clean', 'rebuild', 'watch', 'run'].includes(action)) throw Error('Unknown project command.')
     const file = await resolveFile(ws.root, target, /\.(csproj|slnx?)$/i)
-    if (runs.get(id)?.state === 'running') throw Error('A command is already running.')
     const key = JSON.stringify([ws.id, target])
+    if (methods && (!Array.isArray(methods) || !methods.length || methods.some(m => typeof m !== 'string' || !m.length)))
+      throw Error('Select a test method or class.')
     if (test && !discoveries.get(key)?.has(test)) throw Error('Discover this test before running it.')
     if (action === 'watch' && !target.endsWith('.csproj')) throw Error('Select a project to watch.')
     if (action === 'run') {
@@ -56,16 +86,20 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       if (profile && !Object.hasOwn(profiles, profile)) throw Error('Select an available launch profile.')
       startups.set(ws.id, { target, profile })
     }
+    if (runs.get(id)?.state === 'running') throw Error('A command is already running.')
     const args = action === 'run' ? ['run', '--project', file, ...(profile ? ['--launch-profile', profile] : ['--no-launch-profile'])] :
       action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
       [testing ? 'test' : action === 'rebuild' ? 'build' : action, file, '--nologo']
     if (action === 'rebuild') args.push('-t:Rebuild')
     if (action === 'discover') args.push('--list-tests')
     let directory
-    if (action === 'test') {
+    if (action === 'test' || action === 'debugTest') {
       directory = mkdtempSync(path.join(os.tmpdir(), 'orca-vstest-'))
       args.push('--logger', 'trx', '--results-directory', directory)
-      if (test) {
+      if (methods) {
+        const filters = methods.map(method => 'FullyQualifiedName=' + method.replace(/[\\()&|=!~]/g, c => '\\' + c))
+        args.push('--filter', filters.map(f => '(' + f + ')').join('|'))
+      } else if (test) {
         const exact = test.replace(/[\\()&|=!~]/g, c => '\\' + c)
         args.push('--filter', '(FullyQualifiedName=' + exact + ')|(DisplayName=' + exact + ')|(Name=' + exact + ')')
       }
@@ -75,12 +109,25 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     runs.set(id, run)
     const child = run.child = spawn(dotnet(), args, {
       cwd: ws.root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
-      env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1' },
+      env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1', ...(action === 'debugTest' ? { VSTEST_HOST_DEBUG: '1' } : {}) },
     })
     if (action === 'restore') onRestoreStart(ws)
     const seen = new Set()
     let listing = false
     function parseLine(line) {
+      if (action === 'debugTest' && !run.attaching) {
+        const match = line.match(/^Process Id:\s*(\d+),\s*Name:/i)
+        if (match) {
+          run.attaching = true
+          testHostChild(Number(match[1]), child.pid).then(pid => {
+            if (run.cancelled) throw Error('Test cancelled.')
+            return attachTest(ws, target, pid)
+          }).then(stop => {
+            if (run.cancelled || run.state !== 'running') void stop()
+            else run.stopDebugger = stop
+          }).catch(error => { append('\n' + error.message); terminate(child) })
+        }
+      }
       if (action === 'discover') {
         if (/^The following Tests are available:/i.test(line.trim())) listing = true
         else if (listing && /^    \S/.test(line)) seen.add(line.trim())
@@ -110,9 +157,15 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
         if (directory) {
           run.tests = await testResults(directory)
           const known = discoveries.get(key) || new Set()
-          for (const result of run.tests) known.add(result.name)
+          for (const result of run.tests) {
+            known.add(result.name)
+            const failureKey = JSON.stringify([ws.id, target, result.name])
+            const source = result.detail.match(/ in ([^\n]+):line (\d+)/)
+            if (source) failures.set(failureKey, { rel: path.relative(ws.root, source[1]), line: Number(source[2]) - 1 })
+            else failures.delete(failureKey)
+          }
           discoveries.set(key, known)
-          if (test && !run.cancelled && !run.tests.length) { append('No matching test ran.'); code = 1 }
+          if ((test || methods) && !run.cancelled && !run.tests.length) { append('No matching test ran.'); code = 1 }
         }
         if (action === 'discover' && code === 0 && !run.cancelled) {
           discoveries.set(key, seen)
@@ -121,6 +174,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       } catch (e) { append(e.message); code = 1 }
       finally { if (directory) await rm(directory, { recursive: true, force: true }).catch(e => append(e.message)) }
 
+      await run.stopDebugger?.()
       run.state = run.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed'
       if (action === 'restore') onRestore(ws, run.state === 'passed' ? target : null)
     })
@@ -130,6 +184,14 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     const run = runs.get(id)
     if (run?.token !== token || (await workspace()).id !== run.workspaceId) throw Error('Test run changed.')
     return run.tests.slice(offset, offset + 10)
+  })
+  register('openTestFailure', async ({ workspaceId, project, name }) => {
+    const ws = await workspace()
+    const source = failures.get(JSON.stringify([ws.id, project, name]))
+    if (ws.id !== workspaceId || !source) throw Error('No current failure location for this test.')
+    await resolveFile(ws.root, source.rel, /\.cs$/i)
+    const start = { line: source.line, character: 0 }
+    await openFile(ws, source.rel, { start, end: start }, { project })
   })
   register('taskErrors', async ({ token, offset = 0 }, id) => {
     const run = runs.get(id)

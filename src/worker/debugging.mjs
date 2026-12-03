@@ -75,6 +75,12 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     try { await adapter?.stop() }
     finally { s.phase = 'ended'; publish(s.ws) }
   }
+  async function initialize(s) {
+    const ws = s.ws
+    s.adapter = debugAdapter((name, body) => event(s, name, body).catch(error => { s.message = error.message; publish(ws) }),
+      message => { s.phase = 'ended'; s.message ||= message; publish(ws) })
+    await s.adapter.request('initialize', { adapterID: 'coreclr', pathFormat: 'path', linesStartAt1: true, columnsStartAt1: true, supportsVariableType: true })
+  }
   async function launch(ws, selection) {
     const active = sessions.get(ws.id)
     if (active && !['ended', 'idle'].includes(active.phase)) throw Error('A debugging session is already running.')
@@ -95,9 +101,7 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
       const program = await resolveFile(ws.root, path.relative(ws.root, stdout.trim()), /\.dll$/i)
       const args = (settings.commandLineArgs || '').match(/(?:[^\s"]+|"(?:\\"|[^"])*")+/g) || []
       const env = { ...(settings.applicationUrl ? { ASPNETCORE_URLS: settings.applicationUrl } : {}), ...settings.environmentVariables }
-      s.adapter = debugAdapter((name, body) => event(s, name, body).catch(error => { s.message = error.message; publish(ws) }),
-        message => { s.phase = 'ended'; s.message ||= message; publish(ws) })
-      await s.adapter.request('initialize', { adapterID: 'coreclr', pathFormat: 'path', linesStartAt1: true, columnsStartAt1: true, supportsVariableType: true })
+      await initialize(s)
       await s.adapter.request('launch', { program, cwd: path.resolve(cwd, settings.workingDirectory || '.'), env,
         args: args.map(arg => arg.replace(/^"|"$/g, '')), console: 'internalConsole', stopAtEntry: false })
       for (const file of marks(ws).keys()) await setBreaks(s, file)
@@ -137,6 +141,26 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     await s.adapter.request(action, { threadId: s.threadId })
   })
   return {
+    async attachTest(ws, project, pid) {
+      const current = sessions.get(ws.id)
+      if (current && current.phase !== 'ended') throw Error('Stop the current debugging session before debugging a test.')
+      await stop(current)
+      const s = { ws, project, phase: 'starting', frames: [], variables: [], output: '', controller: new AbortController() }
+      sessions.set(ws.id, s)
+      try {
+        await initialize(s)
+        await s.adapter.request('attach', { processId: pid })
+        for (const file of marks(ws).keys()) await setBreaks(s, file)
+        s.phase = 'running'
+        await s.adapter.request('configurationDone')
+        publish(ws)
+        return () => stop(s).catch(() => {})
+      } catch (error) {
+        s.message = error.message
+        await stop(s).catch(() => {})
+        throw error
+      }
+    },
     sourceChanged(tab) {
       const session = sessions.get(tab.ws.id)
       if (!session || !['paused', 'running'].includes(session.phase)) return
