@@ -77,7 +77,8 @@ export function quickOpen(request) {
       more.disabled = false
       if (!rows.length) scope.textContent += ' · No matches'
       const fragment = document.createDocumentFragment()
-      for (const [index, row] of rows.entries()) {
+      for (const [i, row] of result.rows.entries()) {
+        const index = offset + i
         const option = document.createElement('div')
         option.id = 'quick-option-' + index
         option.setAttribute('role', 'option')
@@ -105,7 +106,8 @@ export function quickOpen(request) {
         option.onclick = () => open(index)
         fragment.append(option)
       }
-      list.replaceChildren(fragment)
+      if (offset) list.append(fragment)
+      else list.replaceChildren(fragment)
       select(rows.length ? offset : -1, Boolean(offset))
       if (offset) input.focus()
     } catch (error) {
@@ -141,6 +143,7 @@ export function quickOpen(request) {
     clearTimeout(timer)
     current?.abort()
     dialog.remove()
+    ready.then(({ token }) => request('endSearch', { token })).catch(() => {})
   }
   dialog.showModal()
   input.focus()
