@@ -95,6 +95,13 @@ function solutionTree(layout) {
     folder.children.sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.label.localeCompare(b.label))
   return root
 }
+function highlightBranch(row) {
+  const branch = state.expanded.has(row.key) ? row : row.parent
+  const depth = branch ? visible.find(r => r.key === branch.key)?.level : 0
+  tree.style.setProperty('--branch-x', 10 + (depth - 1) * 13 + 'px')
+  for (let i = 0; i < visible.length; i++)
+    tree.children[i].classList.toggle('in-branch', Boolean(branch && visible[i].key.startsWith(branch.key + '/')))
+}
 function render(focus = tree.contains(document.activeElement)) {
   const roots = model.layouts.map(solutionTree)
   for (const path of model.looseProjects) roots.push(projectNode(path, null))
@@ -115,7 +122,7 @@ function render(focus = tree.contains(document.activeElement)) {
       el.tabIndex = row === selected ? 0 : -1
       const branch = row.kind === 'project' || row.children.length > 0
       if (branch) el.setAttribute('aria-expanded', state.expanded.has(row.key))
-      el.style.paddingLeft = 6 + (row.level - 1) * 13 + 'px'
+      el.style.setProperty('--indent', (row.level - 1) * 13 + 'px')
       const arrow = document.createElement('span'),
         icon = iconFor(row.kind, state.expanded.has(row.key)),
         label = document.createElement('span')
@@ -127,6 +134,7 @@ function render(focus = tree.contains(document.activeElement)) {
       el.onfocus = () => {
         if (state.selected !== row.key) remember({ selected: row.key })
         state.selected = row.key
+        highlightBranch(row)
         for (const child of tree.children) {
           child.tabIndex = child === el ? 0 : -1
           child.setAttribute('aria-selected', child === el)

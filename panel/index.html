@@ -42,7 +42,8 @@
         gap: 5px;
         height: 23px;
         white-space: nowrap;
-        padding-right: 8px;
+        position: relative;
+        padding: 0 8px 0 calc(6px + var(--indent));
         cursor: pointer;
         user-select: none;
       }
@@ -55,6 +56,21 @@
       }
       [role='treeitem']:focus-visible {
         outline-offset: -1px;
+      }
+      [role='treeitem']::before, #tree:focus-within .in-branch::after {
+        content: '';
+        position: absolute;
+        inset-block: 0;
+        pointer-events: none;
+      }
+      [role='treeitem']::before {
+        left: 10px;
+        width: var(--indent);
+        background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 13px);
+      }
+      #tree:focus-within .in-branch::after {
+        left: var(--branch-x);
+        border-left: 1px solid var(--muted);
       }
       .arrow {
         flex: 0 0 10px;
