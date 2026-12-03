@@ -33,17 +33,26 @@ export function workspaceIndex(root, onRestore) {
       if (membership) {
         state.membership++
         state.owners.clear()
+        knownSources = null
       }
       state.generation++
       sizes.clear()
       index = null
-      knownSources = null
     },
     read(fresh = false) {
       if (!index || fresh) {
         if (fresh) sizes.clear()
         const pending = indexWorkspace(root).then(inventory => {
-          if (index === pending) knownSources = new Set(inventory.files)
+          if (index === pending) {
+            // A forced inventory read can discover a new source before its watcher event arrives.
+            if (knownSources && (inventory.files.length !== knownSources.size ||
+                inventory.files.some(file => !knownSources.has(file)))) {
+              state.membership++
+              state.generation++
+              state.owners.clear()
+            }
+            knownSources = new Set(inventory.files)
+          }
           return { ...inventory, sizes }
         }).catch((error) => {
           if (index === pending) index = null

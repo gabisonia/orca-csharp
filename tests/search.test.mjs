@@ -62,8 +62,10 @@ test('source saves retain the inventory, refresh file sizes, and still detect st
   assert.deepEqual((await cache.read()).files, ['After.cs'])
   await rm(path.join(root, 'After.cs'))
   await waitUntil(async () => !(await cache.read()).files.length)
+  const beforeCreate = cache.membership
   await writeFile(path.join(root, 'New.cs'), updated)
-  await waitUntil(async () => (await cache.read()).files.includes('New.cs'))
+  assert.deepEqual((await cache.read(true)).files, ['New.cs'])
+  await waitUntil(() => cache.membership > beforeCreate)
 })
 
 test('Roslyn pages the ranked workspace snapshot across edits and concurrent pickers', async t => {
