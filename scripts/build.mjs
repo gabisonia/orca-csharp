@@ -41,6 +41,8 @@ await run(dotnet(), [
   'publish', 'server/SolutionTree/SolutionTree.csproj', '-c', 'Release',
   '-p:DebugType=None', '-o', path.join(out, 'server/tree'),
 ])
+await run(dotnet(), ['publish', 'server/HotReload/HotReload.csproj', '-c', 'Release',
+  '-p:DebugType=None', '-o', path.join(out, 'server/hotreload')])
 await cp('server/SolutionTree/LICENSE.txt', path.join(out, 'server/tree/SolutionPersistence-LICENSE.txt'))
 await cp('server/bin/Release/net10.0/Orca.Roslyn.dll', path.join(out, 'server/Orca.Roslyn.dll'))
 for (const name of [

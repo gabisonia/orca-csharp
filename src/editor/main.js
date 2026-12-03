@@ -958,6 +958,7 @@ function testActions(row) {
 }
 async function debugCommand(command, frame) {
   if (!bound) return connect(() => debugCommand(command, frame), 'Debug')
+  if (command === 'apply') await sync()
   await call('debugCommand', { command, frame }, { timeoutMs: 120000 })
 }
 async function toggleBreakpoint(line) {

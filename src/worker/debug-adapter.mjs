@@ -7,7 +7,8 @@ import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node'
 export function debugAdapter(onEvent, onExit) {
   const name = process.platform === 'win32' ? 'netcoredbg.exe' : 'netcoredbg'
   const local = path.join(os.homedir(), '.local', 'share', 'orca-csharp', 'netcoredbg', name)
-  const exe = process.env.ORCA_NETCOREDBG || (existsSync(local) ? local : name)
+  const hotReload = path.join(path.dirname(path.dirname(local)), 'netcoredbg-hotreload', name)
+  const exe = process.env.ORCA_NETCOREDBG || [hotReload, local].find(file => existsSync(file)) || name
   const child = spawn(exe, ['--interpreter=vscode'], { stdio: 'pipe', windowsHide: true })
   const reader = new StreamMessageReader(child.stdout), writer = new StreamMessageWriter(child.stdin)
   const pending = new Map()

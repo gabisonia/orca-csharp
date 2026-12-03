@@ -1,9 +1,10 @@
 import path from 'node:path'
+import { hotReloadSession } from './hot-reload.mjs'
 import { debugAdapter } from './debug-adapter.mjs'
 import { launchSettings } from './launch.mjs'
 import { dotnet, inside, resolveFile, run } from './workspace.mjs'
 
-export function managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups }) {
+export function managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups, toolDir, createAdapter = debugAdapter }) {
   const sessions = new Map(), breakpoints = new Map()
   function marks(ws) {
     if (!breakpoints.has(ws.id)) breakpoints.set(ws.id, new Map())
@@ -12,7 +13,7 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
   function state(ws, file) {
     const s = sessions.get(ws.id)
     return { phase: s?.phase || 'idle', message: s?.message || '', frames: s?.frames || [], frame: s?.frame,
-      variables: s?.variables || [], output: s?.output || '', breaks: [...(marks(ws).get(file)?.values() || [])] }
+      variables: s?.variables || [], output: s?.output || '', hotReload: !!s?.hotReload && !s.restartRequired, applying: !!s?.applying, breaks: [...(marks(ws).get(file)?.values() || [])] }
   }
   function publish(ws) {
     for (const tab of tabs.values()) if (tab.ws.id === ws.id) post(tab, 'debugState', state(ws, tab.file))
@@ -63,9 +64,17 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     } else if (name === 'continued') {
       s.phase = 'running'; s.frames = []; s.variables = []; s.selection = null
     } else if (name === 'terminated' || name === 'exited') {
-      s.phase = 'ended'; s.message = body.exitCode != null ? 'Process exited (' + body.exitCode + ').' : s.message
+      s.phase = 'ended'
+      s.controller.abort()
+      await releaseHotReload(s)
+      if (body.exitCode != null) s.message = 'Process exited (' + body.exitCode + ').'
     } else return
     publish(s.ws)
+  }
+  function releaseHotReload(s) {
+    const session = s.hotReload
+    s.hotReload = null
+    return session?.dispose().catch(() => {})
   }
   async function stop(s) {
     if (!s) return
@@ -73,13 +82,13 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     const adapter = s.adapter
     s.adapter = null
     try { await adapter?.stop() }
-    finally { s.phase = 'ended'; publish(s.ws) }
+    finally { await releaseHotReload(s); s.phase = 'ended'; publish(s.ws) }
   }
   async function initialize(s) {
     const ws = s.ws
-    s.adapter = debugAdapter((name, body) => event(s, name, body).catch(error => { s.message = error.message; publish(ws) }),
-      message => { s.phase = 'ended'; s.message ||= message; publish(ws) })
-    await s.adapter.request('initialize', { adapterID: 'coreclr', pathFormat: 'path', linesStartAt1: true, columnsStartAt1: true, supportsVariableType: true })
+    s.adapter = createAdapter((name, body) => event(s, name, body).catch(error => { s.message = error.message; publish(ws) }),
+      message => { s.phase = 'ended'; releaseHotReload(s); s.message ||= message; publish(ws) })
+    return s.adapter.request('initialize', { adapterID: 'coreclr', pathFormat: 'path', linesStartAt1: true, columnsStartAt1: true, supportsVariableType: true })
   }
   async function launch(ws, selection) {
     const active = sessions.get(ws.id)
@@ -101,8 +110,17 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
       const program = await resolveFile(ws.root, path.relative(ws.root, stdout.trim()), /\.dll$/i)
       const args = (settings.commandLineArgs || '').match(/(?:[^\s"]+|"(?:\\"|[^"])*")+/g) || []
       const env = { ...(settings.applicationUrl ? { ASPNETCORE_URLS: settings.applicationUrl } : {}), ...settings.environmentVariables }
-      await initialize(s)
-      await s.adapter.request('launch', { program, cwd: path.resolve(cwd, settings.workingDirectory || '.'), env,
+      const capabilities = await initialize(s)
+      if (capabilities.supportsOrcaHotReload && toolDir) {
+        try {
+          s.hotReload = await hotReloadSession(toolDir, file, options.signal)
+          await s.hotReload.start(program)
+        } catch (error) {
+          await releaseHotReload(s)
+          s.message = 'Hot Reload unavailable. ' + error.message.slice(0, 500)
+        }
+      }
+      await s.adapter.request('launch', { orcaHotReload: !!s.hotReload, program, cwd: path.resolve(cwd, settings.workingDirectory || '.'), env,
         args: args.map(arg => arg.replace(/^"|"$/g, '')), console: 'internalConsole', stopAtEntry: false })
       for (const file of marks(ws).keys()) await setBreaks(s, file)
       s.phase = 'running'
@@ -134,6 +152,20 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     if (command === 'restart' || command === 'start' && (!s || s.phase === 'ended'))
       return launch(ws, startups.get(ws.id) || s?.startup || { target: tab.project })
     if (command === 'stop') return stop(s)
+    if (command === 'apply') {
+      if (s?.restartRequired) throw Error(s.message)
+      if (!s?.hotReload || s.phase !== 'running') throw Error('Continue the startup project before applying a saved edit.')
+      if (s.applying) throw Error('An update is already in progress.')
+      s.applying = true
+      publish(ws)
+      try {
+        s.message = await s.hotReload.apply(tab.file, tab.text, s.adapter)
+      } catch (error) {
+        s.restartRequired = true
+        s.message = error.message + ' Restart before applying more edits.'
+      } finally { s.applying = false; publish(ws) }
+      return
+    }
     if (s?.phase !== 'paused') throw Error('Pause at a breakpoint before stepping.')
     if (command === 'frame') return selectFrame(s, frame)
     const action = command === 'start' ? 'continue' : command
@@ -164,7 +196,8 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     sourceChanged(tab) {
       const session = sessions.get(tab.ws.id)
       if (!session || !['paused', 'running'].includes(session.phase)) return
-      const message = 'Save and restart the debugger to apply your source changes.'
+      if (session.applying || session.restartRequired) return
+      const message = session.hotReload ? 'Save the file, then choose Apply changes while running.' : 'Save and restart the debugger to apply your source changes.'
       if (session.message !== message) { session.message = message; publish(tab.ws) }
     },
     stop() { for (const s of sessions.values()) void stop(s).catch(() => {}) },

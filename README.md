@@ -83,6 +83,18 @@ Install [NetCoreDbg](https://github.com/Samsung/netcoredbg/releases) for your op
 
 In a connected C# file, click the breakpoint gutter or press F9 on an executable line. F5 builds and launches the startup project in Debug. When Orca stops, select a stack frame to inspect its locals. F10 steps over, F11 steps into, Shift+F11 steps out, and F5 continues. A hollow breakpoint shows its binding status on hover. Use **Stop** or **Restart** in the debugger controls.
 
+### Hot Reload on Apple Silicon
+
+With the .NET 10 SDK, CMake, Xcode Command Line Tools, and the official NetCoreDbg 3.2.0-1092 macOS ARM64 release installed, run the following from the repository root. You can pass the directory containing the stock debugger as the script’s first argument.
+
+```sh
+./scripts/netcoredbg/install-macos.sh
+```
+
+The script builds a separate NetCoreDbg executable with its upstream Hot Reload hook and an Orca debug protocol extension. Orca picks it up on the next F5 session. An explicit `ORCA_NETCOREDBG` setting takes precedence.
+
+Start a .NET 10 project with F5, edit and save a method in the startup project, then click **Apply changes** while the app is running. The next call uses the updated method. The initial implementation supports synchronous method bodies that keep subsequent source lines in place. Changes to declarations, async methods, lambdas, generated code, and referenced projects require **Restart**. If the debugger reports a partial update, the status identifies the failed stage when available and asks for a restart.
+
 ## Development
 
 After installing the dependencies and restoring the language server, run the following from the repository root.
@@ -94,6 +106,8 @@ npm test
 orca plugin validate ./dist/csharp --json
 orca plugin check ./dist/csharp --json
 ```
+
+To run the Hot Reload integration test, set `ORCA_NETCOREDBG` to the executable built by the setup script and run `ORCA_TEST_HOT_RELOAD=1 node --test tests/debugging.test.mjs` after building the plugin.
 
 The tests exercise the packaged editor and worker against a two-project .NET fixture. To capture both palettes at normal and narrow widths, run `CSHARP_CAPTURE=1 npm test` in a POSIX shell. Screenshots are saved in `.orca/shots/`.
 

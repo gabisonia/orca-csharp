@@ -44,6 +44,10 @@ export function renderDebugger(view, model, command) {
   for (const button of box.querySelectorAll('button[data-command]')) {
     const action = button.dataset.command
     button.disabled = ['stop', 'restart'].includes(action) ? model.phase === 'ended' && action === 'stop' : model.phase !== 'paused'
+    if (action === 'apply') {
+      button.hidden = !model.hotReload
+      button.disabled = model.phase !== 'running' || model.applying
+    }
     button.onclick = () => command(action)
   }
   box.querySelector('[data-close]').onclick = () => { box.hidden = true }

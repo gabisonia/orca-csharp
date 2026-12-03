@@ -1,0 +1,162 @@
+diff --git a/src/debugger/manageddebugger.cpp b/src/debugger/manageddebugger.cpp
+index d6e8daa..8c3ca9f 100644
+--- a/src/debugger/manageddebugger.cpp
++++ b/src/debugger/manageddebugger.cpp
+@@ -1686,7 +1686,7 @@ HRESULT ManagedDebuggerBase::FindEvalCapableThread(ToRelease<ICorDebugThread> &p
+ }
+
+ HRESULT ManagedDebugger::HotReloadApplyDeltas(const std::string &dllFileName, const std::string &deltaMD, const std::string &deltaIL,
+-                                              const std::string &deltaPDB, const std::string &lineUpdates)
++                                              const std::string &deltaPDB, const std::string &lineUpdates, std::string *failure)
+ {
+     LogFuncEntry();
+
+@@ -1700,21 +1700,35 @@ HRESULT ManagedDebugger::HotReloadApplyDeltas(const std::string &dllFileName, co
+     IfFailRet(m_sharedCallbacksQueue->Stop(m_iCorProcess));
+     bool continueProcess = (Status == S_OK); // Was stopped by m_sharedCallbacksQueue->Stop() call.
+
+-    IfFailRet(ApplyMetadataAndILDeltas(m_sharedModules.get(), dllFileName, deltaMD, deltaIL));
++    HRESULT update = ApplyMetadataAndILDeltas(m_sharedModules.get(), dllFileName, deltaMD, deltaIL);
+     std::string updatedDLL;
+     std::unordered_set<mdTypeDef> updatedTypeTokens;
+-    IfFailRet(ApplyPdbDeltaAndLineUpdates(dllFileName, deltaPDB, lineUpdates, updatedDLL, updatedTypeTokens));
+-
+-    ToRelease<ICorDebugThread> pThread;
+-    if (SUCCEEDED(FindEvalCapableThread(pThread)))
+-        IfFailRet(HotReloadHelpers::UpdateApplication(pThread, m_sharedModules.get(), m_sharedEvaluator.get(), m_sharedEvalHelpers.get(), updatedDLL, updatedTypeTokens));
+-    else
+-        IfFailRet(m_sharedBreakpoints->SetHotReloadBreakpoint(updatedDLL, updatedTypeTokens));
+-
++    if (SUCCEEDED(update))
++    {
++        update = ApplyPdbDeltaAndLineUpdates(dllFileName, deltaPDB, lineUpdates, updatedDLL, updatedTypeTokens);
++        if (FAILED(update) && failure)
++            *failure = "The running process accepted the code, but the debugger could not update its symbols.";
++    }
++    if (SUCCEEDED(update))
++    {
++        ToRelease<ICorDebugThread> pThread;
++        update = SUCCEEDED(FindEvalCapableThread(pThread))
++            ? HotReloadHelpers::UpdateApplication(pThread, m_sharedModules.get(), m_sharedEvaluator.get(), m_sharedEvalHelpers.get(), updatedDLL, updatedTypeTokens)
++            : m_sharedBreakpoints->SetHotReloadBreakpoint(updatedDLL, updatedTypeTokens);
++        if (FAILED(update) && failure)
++            *failure = "Code and symbols were applied, but the debugger could not dispatch the update handlers.";
++    }
+     if (continueProcess)
+-        IfFailRet(m_sharedCallbacksQueue->Continue(m_iCorProcess));
+-
+-    return S_OK;
++    {
++        HRESULT resumed = m_sharedCallbacksQueue->Continue(m_iCorProcess);
++        if (FAILED(resumed))
++        {
++            if (failure)
++                *failure += " The debugger could not resume the process.";
++            return resumed;
++        }
++    }
++    return update;
+ }
+
+ } // namespace netcoredbg
+diff --git a/src/debugger/manageddebugger.h b/src/debugger/manageddebugger.h
+index 5ef62ef..facc7d3 100644
+--- a/src/debugger/manageddebugger.h
++++ b/src/debugger/manageddebugger.h
+@@ -195,7 +195,7 @@ public:
+     HRESULT GetSourceFile(const std::string &sourcePath, char** fileBuf, int* fileLen) override;
+     void FreeUnmanaged(PVOID mem) override;
+     HRESULT HotReloadApplyDeltas(const std::string &dllFileName, const std::string &deltaMD, const std::string &deltaIL,
+-                                 const std::string &deltaPDB, const std::string &lineUpdates) override;
++                                 const std::string &deltaPDB, const std::string &lineUpdates, std::string *failure) override;
+
+     void FindFileNames(string_view pattern, unsigned limit, SearchCallback) override;
+     void FindFunctions(string_view pattern, unsigned limit, SearchCallback) override;
+diff --git a/src/interfaces/idebugger.h b/src/interfaces/idebugger.h
+index 77b9f8d..da14d74 100644
+--- a/src/interfaces/idebugger.h
++++ b/src/interfaces/idebugger.h
+@@ -102,7 +102,7 @@ public:
+     virtual HRESULT GetSourceFile(const std::string &sourcePath, char** fileBuf, int* fileLen) = 0;
+     virtual void FreeUnmanaged(PVOID mem) = 0;
+     virtual HRESULT HotReloadApplyDeltas(const std::string &dllFileName, const std::string &deltaMD, const std::string &deltaIL,
+-                                         const std::string &deltaPDB, const std::string &lineUpdates) = 0;
++                                         const std::string &deltaPDB, const std::string &lineUpdates, std::string *failure = nullptr) = 0;
+     typedef std::function<void(const char *)> SearchCallback;
+     virtual void FindFileNames(string_view pattern, unsigned limit, SearchCallback) = 0;
+     virtual void FindFunctions(string_view pattern, unsigned limit, SearchCallback) = 0;
+diff --git a/src/metadata/modules.cpp b/src/metadata/modules.cpp
+index ee3f8c6..3b365fe 100644
+--- a/src/metadata/modules.cpp
++++ b/src/metadata/modules.cpp
+@@ -659,7 +659,7 @@ HRESULT Modules::GetModuleWithName(const std::string &name, ICorDebugModule **pp
+         if (onlyWithPDB && mdInfo.m_symbolReaderHandles.empty())
+             continue;
+
+-        if (GetFileName(path) == name)
++        if (path == name || GetFileName(path) == name)
+         {
+             mdInfo.m_iCorModule->AddRef();
+             *ppModule = mdInfo.m_iCorModule;
+diff --git a/src/protocols/vscodeprotocol.cpp b/src/protocols/vscodeprotocol.cpp
+index 7712318..cfdb1a0 100644
+--- a/src/protocols/vscodeprotocol.cpp
++++ b/src/protocols/vscodeprotocol.cpp
+@@ -413,6 +413,9 @@ void VSCodeProtocol::EmitExecEvent(PID pid, const std::string& argv0)
+
+ static void AddCapabilitiesTo(json &capabilities)
+ {
++#ifdef NCDB_DOTNET_STARTUP_HOOK
++    capabilities["supportsOrcaHotReload"] = true;
++#endif
+     capabilities["supportsConfigurationDoneRequest"] = true;
+     capabilities["supportsFunctionBreakpoints"] = true;
+     capabilities["supportsConditionalBreakpoints"] = true;
+@@ -485,7 +488,24 @@ static HRESULT HandleCommand(std::shared_ptr<IDebugger> &sharedDebugger, std::st
+                              const std::string &command, const json &arguments, json &body)
+ {
+     typedef std::function<HRESULT(const json &arguments, json &body)> CommandCallback;
++    // One launched startup assembly per adapter process.
++    static std::string hotReloadProgram;
+     static std::unordered_map<std::string, CommandCallback> commands {
++    { "orca/applyHotReload", [&](const json &arguments, json &body) -> HRESULT {
++        if (hotReloadProgram.empty())
++            return E_FAIL;
++        std::string failure;
++        HRESULT status = sharedDebugger->HotReloadApplyDeltas(hotReloadProgram,
++            arguments.at("metadata"), arguments.at("il"), arguments.at("pdb"), arguments.at("lines"), &failure);
++        // A failure can occur after CoreCLR already accepted the IL. Never replay it.
++        if (FAILED(status))
++        {
++            hotReloadProgram.clear();
++            if (!failure.empty())
++                body["message"] = failure;
++        }
++        return status;
++    } },
+     { "initialize", [&](const json &arguments, json &body){
+         sharedDebugger->Initialize();
+
+@@ -606,6 +626,14 @@ static HRESULT HandleCommand(std::shared_ptr<IDebugger> &sharedDebugger, std::st
+         std::string program = arguments.at("program").get<std::string>();
+         std::vector<std::string> args = arguments.value("args", std::vector<std::string>());
+
++        hotReloadProgram.clear();
++        if (arguments.value("orcaHotReload", false))
++        {
++            HRESULT status = sharedDebugger->SetHotReload(true);
++            if (FAILED(status))
++                return status;
++            hotReloadProgram = program;
++        }
+         std::string dllSuffix = ".dll";
+         if (program.size() >= dllSuffix.size() && program.compare(program.size()-dllSuffix.size(), dllSuffix.size(), dllSuffix) == 0)
+         {
+@@ -799,6 +827,7 @@ static HRESULT HandleCommand(std::shared_ptr<IDebugger> &sharedDebugger, std::st
+         return S_OK;
+     } },
+     { "attach", [&](const json &arguments, json &body){
++        hotReloadProgram.clear();
+         int processId;
+
+         const json &processIdArg = arguments.at("processId");

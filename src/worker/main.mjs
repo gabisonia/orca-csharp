@@ -246,7 +246,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   packageManagement({ register, workspace, explorers, indexFor })
   projectAuthoring({ register, workspace, explorers, indexFor, openFile })
   const startups = new Map()
-  const debuggerService = managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups })
+  const debuggerService = managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups, toolDir: serverDir })
   const stopTasks = projectTasks({
     startups, attachTest: debuggerService.attachTest, binding,
     coverageChanged(ws) { for (const tab of tabs.values()) if (tab.ws.id === ws.id) post(tab, 'coverageChanged', {}) },
