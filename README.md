@@ -27,6 +27,8 @@ Run the approval command printed by Orca to enable the plugin. The worker uses w
 
 Use **Reveal Active File** to select the connected C# file in its logical project folder. **Collapse All** leaves solution roots open. Project rows show loading progress and offer **Retry** if evaluation fails.
 
+Select a solution or solution folder and use **+** to add an existing workspace project or create one from an installed .NET template. Select a project or source folder to create a C# class, interface, or record there.
+
 Expand a project’s **Dependencies** node to browse its project, package, and framework references. Restored packages show their resolved versions. The tree refreshes when NuGet writes new restore output.
 
 Selecting or expanding a project in Solution Explorer starts loading its Roslyn session in the background. Opening a C# file directly starts the session on demand. Tabs in the same solution share that process, and navigation uses their live buffers, including unsaved edits.

@@ -1,3 +1,4 @@
+import { addDialog } from './authoring.js'
 import { taskOutput } from './tasks.js'
 import { quickOpen } from '../src/quick-open.js'
 const tree = document.querySelector('#tree')
@@ -50,7 +51,7 @@ function sourceTree(project, items) {
     for (const part of parts.filter(Boolean)) {
       const key = JSON.stringify([parent.key, part])
       if (!folders.has(key)) {
-        const folder = node('folder', part, parent, part)
+        const folder = node('folder', part, parent, part, { project: project.path, directory: [parent.directory, part].filter(Boolean).join('/') })
         folders.set(key, folder)
         parent.children.push(folder)
       }
@@ -89,7 +90,7 @@ function solutionTree(layout) {
     for (const name of (path || '').split('/').filter(Boolean)) {
       prefix += name + '/'
       if (!folders.has(prefix)) {
-        const folder = node('folder', name, parent, name)
+        const folder = node('folder', name, parent, name, { solutionFolder: prefix })
         folders.set(prefix, folder)
         parent.children.push(folder)
       }
@@ -132,6 +133,16 @@ function render(focus = tree.contains(document.activeElement)) {
   roots.forEach((row) => add(row, 1))
   collapseButton.disabled = !visible.length
   const selected = visible.find((row) => row.key === state.selected) || visible[0]
+  const add = document.querySelector('#add-item')
+  const project = selected?.kind === 'project' ? selected.path : selected?.project
+  const canAdd = selected && (selected.kind === 'project' || selected.kind === 'solution' ||
+    selected.directory || selected.solutionFolder)
+  add.disabled = !canAdd
+  add.onclick = () => addDialog(request, { workspaceId: model.workspaceId, solution: selected.solution,
+    project, folder: selected.directory || selected.solutionFolder }, async result => {
+    await refresh(undefined, undefined, true)
+    if (result.path) { setActiveFile(result); await revealActiveFile() }
+  }).catch(error => { message.textContent = error.message })
   tree.replaceChildren(
     ...visible.map((row) => {
       const el = document.createElement('div')
