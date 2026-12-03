@@ -332,6 +332,55 @@ test(
       assert.equal(await callerTab.locator('.cm-tooltip-autocomplete').count(), 0)
       await restoreCaller()
     })
+    await t.test('indented member access completes on the selected line before a return', async () => {
+      const source = [
+        'class Note { public string Content { get; set; } }',
+        'class Caller {',
+        '    string Read(Note document) {',
+        '        if (document == null) throw new System.Exception();',
+        '        document',
+        '        return document.Content ??',
+        '               document.Content;',
+        '    }',
+        '}',
+      ].join('\r\n')
+      const line = 4, end = '        document'.length
+      await callerTab.evaluate(({ source, line, end }) => {
+        window.replaceText(source)
+        const pos = { line, character: end }
+        window.events.reveal({ range: { start: pos, end: pos } })
+      }, { source, line, end })
+      const editor = callerTab.locator('.cm-content')
+      await editor.press('.')
+      const content = callerTab.getByRole('option', { name: /Content/ })
+      await content.waitFor()
+      await editor.press('Escape')
+      await editor.press('Home')
+      const receiverLine = editor.locator('.cm-line').nth(line)
+      const click = await receiverLine.evaluate(el => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const text = range.getBoundingClientRect(), box = el.getBoundingClientRect()
+        return { x: text.right - box.left + 1, y: text.top - box.top + text.height / 2 }
+      })
+      await receiverLine.click({ position: click })
+      await content.waitFor()
+      await editor.press('Escape')
+      // Select from the dot back into the indentation, as with Shift+Home.
+      await callerTab.evaluate(({ line, end }) => window.events.reveal({ range: {
+        start: { line, character: end + 1 }, end: { line, character: 0 },
+      } }), { line, end })
+      assert.equal(await callerTab.locator('.cm-selectionMatch').count(), 0)
+      await callerTab.evaluate(source => window.replaceText('// refreshed\r\n' + source), source.replace('        document\r', '        document.\r'))
+      assert.equal(await callerTab.evaluate(() => getSelection().toString()), '        document.')
+      await editor.press('Control+Space')
+      await content.click()
+      const lines = await editor.locator('.cm-line').allTextContents()
+      assert.equal(lines[line + 1], '        document.Content')
+      assert.equal(lines[line + 2], '        return document.Content ??')
+      assert.equal(lines[line + 3], '               document.Content;')
+      await restoreCaller()
+    })
     await bind('App/Caller.cs')
     await callerFrame.getByRole('button', { name: 'Quick Open', exact: true }).click()
     const search = callerFrame.getByRole('combobox', { name: 'Search files or symbols' })

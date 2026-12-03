@@ -141,7 +141,13 @@ h2 {
   border: 0;
   padding-left: 3px;
 }
-.cm-editor .cm-activeLine,
+.cm-editor .cm-activeLine {
+  /* CodeMirror paints selections underneath the line content. */
+  background: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 5%));
+}
+.cm-content .cm-selectionMatch {
+  background: color-mix(in srgb, var(--selection) 45%, transparent);
+}
 .cm-editor .cm-activeLineGutter {
   background: var(--line);
 }

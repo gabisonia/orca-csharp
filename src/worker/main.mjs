@@ -294,17 +294,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       const owner = await ownerFor(ws, index, file, signal)
       if (!owner || cancelled()) return
       group = key(ws.id, owner.target)
-      const cold = !servers.has(group)
       if (warm) {
         server = await service({ ws, target: owner.target, group })
-        // Preload the declaration index while idle. An active completion can
-        // bind the verified file and request its members immediately.
-        if (cold)
-          await server.sendRequest(
-            'workspace/symbol',
-            { query: path.basename(file, path.extname(file)) },
-            signal,
-          )
         if (servers.get(group) !== server) return
       }
       if (cancelled()) return

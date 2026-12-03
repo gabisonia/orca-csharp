@@ -19,7 +19,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
-  let implementationReply, targetsReply, completionReply
+  let implementationReply, targetsReply, completionReply, prepareReply, autoBindReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Copy/Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
@@ -32,6 +32,8 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     pages.set(file, page)
     await page.exposeFunction('worker', async (name, input) => {
       switch (name) {
+        case 'prepare': return prepareReply?.(input) ?? null
+        case 'autoBind': return autoBindReply?.(input) ?? null
         case 'files':
           return {
             workspace: 'Fixture',
@@ -154,6 +156,33 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     assert.deepEqual(positions, [{ line: 0, character: offset + 2 }])
     assert.ok((await caller.locator('#crumbs').getAttribute('title')).endsWith('Greetings.slnx'))
     await caller.getByRole('button', { name: 'Close', exact: true }).click()
+  })
+  await t.test('late navigation during startup preserves the line being edited and its member list', async () => {
+    const file = 'Pending.cs'
+    files[file] = 'class C {\n    string M(string document) {\n        document\n        return document.Trim();\n    }\n}'
+    const start = { line: 2, character: '        document'.length }
+    const previousDestination = { start: { line: 3, character: 15 }, end: { line: 3, character: 23 } }
+    let release, prepared
+    const ready = new Promise(resolve => { prepared = resolve })
+    prepareReply = input => { prepared(input); return new Promise(resolve => { release = resolve }) }
+    autoBindReply = () => ({ path: file, target: 'Greetings.slnx', range: previousDestination })
+    completionReply = () => ({ items: [{ label: 'Trim' }], isIncomplete: false })
+    const page = await tab(file)
+    try {
+      const { hash } = await ready
+      await page.evaluate(start => window.events.reveal({ range: { start, end: start } }), start)
+      await page.locator('.cm-content').press('.')
+      await page.evaluate(p => window.events.destination(p), { hash, range: previousDestination })
+      release(true)
+      await page.getByRole('option', { name: /Trim/ }).click()
+      const lines = await page.locator('.cm-line').allTextContents()
+      assert.equal(lines[2], '        document.Trim')
+      assert.equal(lines[3], '        return document.Trim();')
+    } finally {
+      release?.(true)
+      await page.close()
+      prepareReply = autoBindReply = completionReply = undefined
+    }
   })
   await t.test('ranked dot completion filters locally and incomplete lists re-query', async () => {
     const source = 'class C { void M() { service } }'

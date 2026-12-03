@@ -29,7 +29,7 @@ Use **Reveal Active File** to select the connected C# file in its logical projec
 
 Expand a project’s **Dependencies** node to browse its project, package, and framework references. Restored packages show their resolved versions. The tree refreshes when NuGet writes new restore output.
 
-The first tab in a solution starts Roslyn and prepares its declaration index. Other tabs share that process and navigation uses the live buffers, including unsaved edits.
+The first tab in a solution starts Roslyn. Other tabs share that process and navigation uses the live buffers, including unsaved edits.
 
 ## Quick Open
 
@@ -41,7 +41,7 @@ Syntax highlighting, commenting, and editing also work for standalone `.cs` and 
 
 ## Editor shortcuts
 
-In a C# project file, type `.` or `?.` after a receiver to see its available members. Keep typing to narrow the list, then press Enter or click a suggestion to insert it.
+In a C# project file, type `.` or `?.` after a receiver to see its available members. Keep typing to narrow the list, then press Enter or click a suggestion to insert it. To reopen the list, click just after the dot or press Ctrl+Space.
 
 | Action | Shortcut |
 | --- | --- |

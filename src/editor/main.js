@@ -1,8 +1,9 @@
 import { basicSetup } from 'codemirror'
+import { highlightSelectionMatches } from '@codemirror/search'
 import { EditorState, Compartment, Prec, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, keymap, hoverTooltip, hasHoverTooltips, closeHoverTooltips } from '@codemirror/view'
 import { toggleLineComment, toggleBlockComment } from '@codemirror/commands'
-import { autocompletion, startCompletion, snippet } from '@codemirror/autocomplete'
+import { autocompletion, completionKeymap, startCompletion, snippet } from '@codemirror/autocomplete'
 import { diagnosticCount, setDiagnostics, setDiagnosticsEffect } from '@codemirror/lint'
 import { HighlightStyle, syntaxHighlighting, syntaxTree, indentUnit } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
@@ -83,6 +84,16 @@ const writable = () => [
   EditorView.editable.of(!session.readOnly && !renameLock),
   EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': String(session.readOnly || Boolean(renameLock)) }),
 ]
+// Keep the unchanged text on either side of an outside edit so CodeMirror can
+// map the selection, including its direction, through a reload.
+function replacementChange(before, after) {
+  if (before.eq(after)) return []
+  const a = before.toString(), b = after.toString()
+  let from = 0, endA = a.length, endB = b.length
+  while (from < endA && from < endB && a[from] === b[from]) from++
+  while (endA > from && endB > from && a[endA - 1] === b[endB - 1]) { endA--; endB-- }
+  return { from, to: endA, insert: after.slice(from, endB) }
+}
 function reveal(range) {
   if (!range) return
   const doc = view.state.doc
@@ -209,6 +220,17 @@ const completionTypes = {
   22: 'type',
   25: 'type',
 }
+function completeAtSelection(view) {
+  const { doc, selection } = view.state
+  const { from, to } = selection.main
+  if (from !== to && selection.ranges.length === 1) {
+    // A selected expression can run backwards or include the line ending.
+    const text = doc.sliceString(from, to).trimEnd()
+    if (!text.includes('\n') && text.endsWith('.'))
+      view.dispatch({ selection: { anchor: from + text.length } })
+  }
+  return startCompletion(view)
+}
 async function complete(ctx) {
   if (session.readOnly) return null
   const word = ctx.matchBefore(/@?[\p{L}\p{Nl}\p{Nd}\p{M}\p{Pc}\p{Cf}]*/u)
@@ -229,9 +251,13 @@ async function complete(ctx) {
     await autoConnection
     if (!current()) return null
     if (!bound && !$('picker').open) await prepareOnDemand(true)
-    if (!bound || !current()) return null
+    if (!current()) return null
+    if (!bound) {
+      status('Connect this file to its C# project for IntelliSense.')
+      return null
+    }
   }
-  const typedDot = !ctx.explicit && member && from === ctx.pos
+  const typedDot = member && from === ctx.pos
   const context = typedDot ? { triggerKind: 2, triggerCharacter: '.' } : { triggerKind: 1 }
   const list = await feature('completion', { position: at(ctx.state.doc, ctx.pos), context }, abort.signal)
   if (!list?.items?.length || !current()) return null
@@ -827,12 +853,17 @@ async function start() {
   session = await orca.document.session()
   diskHint = fileHint(session.value)
   eol = session.value.includes('\r\n') ? '\r\n' : '\n'
+  let initialLocationPending = true
   view = new EditorView({
     parent: $('editor'),
     state: EditorState.create({
       doc: session.value,
       extensions: [
+        // basicSetup also registers these bindings at highest precedence.
+        Prec.highest(keymap.of(completionKeymap.filter(binding => binding.run === startCompletion)
+          .map(binding => ({ ...binding, run: completeAtSelection })))),
         basicSetup,
+        highlightSelectionMatches({ wholeWords: true }),
         wrap.of([]),
         signatureField,
         semanticField,
@@ -867,7 +898,6 @@ async function start() {
             shortcut('Mod-p', openSearch),
             shortcut('Mod-Shift-Space', signature),
             shortcut('Shift-Alt-f', format),
-            { key: 'Ctrl-Space', run: startCompletion },
           ]),
         ),
         EditorView.domEventHandlers({
@@ -879,6 +909,14 @@ async function start() {
             v.dispatch({ selection: { anchor: pos } })
             run(actions[0][1])()
             return true
+          },
+          click(e, v) {
+            if (e.detail !== 1 || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || session.readOnly) return false
+            const { main } = v.state.selection
+            if (main.empty && main.head > 0 && v.state.doc.sliceString(main.head - 1, main.head) === '.' &&
+                e.target.closest('.cm-content') && v.posAtCoords({ x: e.clientX, y: e.clientY }) === main.head)
+              startCompletion(v)
+            return false
           },
           contextmenu(e, v) {
             e.preventDefault()
@@ -905,6 +943,7 @@ async function start() {
         }),
         EditorView.updateListener.of((update) => {
           if (update.selectionSet || update.docChanged) {
+            initialLocationPending = false
             if (update.docChanged || !$('picker').open) navigationRequest?.abort()
             clearTimeout(sigTimer)
             popupVersion++
@@ -932,7 +971,7 @@ async function start() {
       eol = value.includes('\r\n') ? '\r\n' : '\n'
       const doc = view.state.toText(value)
       view.dispatch({
-        changes: doc.eq(view.state.doc) ? [] : { from: 0, to: view.state.doc.length, insert: doc },
+        changes: replacementChange(view.state.doc, doc),
         effects: access.reconfigure(writable()),
         annotations: Transaction.addToHistory.of(false),
       })
@@ -1024,12 +1063,14 @@ async function start() {
   orca.plugin.on('scope', (update) => {
     if (bound) setScope(update, update.path, update.target)
   })
-  let earlySelection
-  orca.plugin.on('destination', ({ hash, range }) => {
-    if (!bound && diskHint.hash === hash && revision === 0) {
-      earlySelection = JSON.stringify(range)
+  function revealInitial(range) {
+    if (initialLocationPending && range) {
+      initialLocationPending = false
       reveal(range)
     }
+  }
+  orca.plugin.on('destination', ({ hash, range }) => {
+    if (!bound && diskHint.hash === hash) revealInitial(range)
   })
   orca.plugin.on('reveal', (p) => reveal(p.range))
   orca.plugin.on('refresh', () => diagnostics())
@@ -1060,7 +1101,7 @@ async function start() {
         if (!response?.target || preparation.signal.aborted) return
         if (!(await attach(response, response.path, response.target))) return
         status('')
-        if (response.range && earlySelection !== JSON.stringify(response.range)) reveal(response.range)
+        revealInitial(response.range)
         diagnostics()
       })().catch((error) => {
         if (!preparation.signal.aborted) showError(error)
