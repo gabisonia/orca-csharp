@@ -30,6 +30,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     choices = new Map(),
     jumps = new Map(),
     explorers = new Map(),
+    problemPanels = new Map(),
     activeEditors = new Map(),
     treeStates = new Map()
   const indexes = new Map(),
@@ -114,6 +115,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     }, 30000)
     server.idleTimer.unref()
   }
+  function problemsChanged(ws) {
+    for (const [id, workspaceId] of problemPanels)
+      if (workspaceId === ws.id) post({ id }, 'problemsChanged', {})
+  }
   function activeFile(ws) {
     const tab = tabs.get(activeEditors.get(ws.id))
     return tab ? { project: tab.project, target: tab.target, path: path.relative(ws.root, tab.file) } : null
@@ -130,6 +135,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     clearTimeout(tab.expiry)
     previews.delete(id)
     const connected = tabs.delete(id)
+    if (connected && tab.problems?.length) problemsChanged(tab.ws)
     if (activeEditors.get(tab.ws.id) === id) {
       activeEditors.delete(tab.ws.id)
       notifyExplorer(tab.ws)
@@ -453,6 +459,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (!last) return
     tab.text = tab.buffer.chunks.join('')
     tab.buffer = null
+    if (revision !== tab.revision && tab.problems?.length) { tab.problems = []; problemsChanged(tab.ws) }
     tab.revision = revision
     await checkMembership(tab)
     const server = await service(tab)
@@ -466,6 +473,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const server = await service(tab)
     let result = await server.request(method, tab.uri, params, signal)
     if (revision !== tab.revision || tabs.get(id) !== tab) return null
+    if (method === 'diagnostic' && Array.isArray(result?.items)) {
+      tab.problems = result.items
+      problemsChanged(tab.ws)
+    }
     if (method === 'codeAction') {
       result = (result || []).flatMap(action => {
         if (!action.edit || !(/\busing\b/i.test(action.title) || action.kind === 'quickfix' && action.isPreferred)) return []
@@ -675,7 +686,27 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if ((tabs.get(id) || previews.get(id)) === tab && tab.lease === token) expireLease(id, tab)
     return true
   })
+  register('problems', async ({ offset = 0, workspaceId }, id) => {
+    const ws = await workspace()
+    if (workspaceId && ws.id !== workspaceId) throw Error('Workspace changed.')
+    problemPanels.set(id, ws.id)
+    const all = []
+    for (const tab of tabs.values()) if (tab.ws.id === ws.id) {
+      tab.problems?.forEach((p, index) => all.push({ id: tab.id, path: path.relative(ws.root, tab.file),
+        revision: tab.revision, index, line: p.range.start.line, severity: p.severity || 3, message: p.message.slice(0, 1000) }))
+    }
+    all.sort((a,b) => a.path.localeCompare(b.path) || a.severity - b.severity || a.line - b.line)
+    return { workspaceId: ws.id, items: all.slice(offset, offset + 40), more: offset + 40 < all.length }
+  })
+  register('openProblem', async ({ workspaceId, id, revision, index }) => {
+    const ws = await workspace(), target = tabs.get(id)
+    const p = target?.problems?.[index]
+    if (ws.id !== workspaceId || target?.ws.id !== ws.id || target.revision !== revision || !p)
+      throw Error('This diagnostic has changed.')
+    return openFile(ws, path.relative(ws.root, target.file), p.range, { target: target.target })
+  })
   register('close', (_, id) => {
+    problemPanels.delete(id)
     searches.delete(id)
     return release(id)
   })

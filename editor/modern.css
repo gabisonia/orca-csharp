@@ -186,3 +186,10 @@ button:has(> .search-icon) {
     grid-column: 2;
   }
 }
+
+.tool-panel { display: block; overflow: auto; padding: 8px 10px; background: var(--sidebar); }
+.tool-panel h1 { font-size: 13px; margin: 0 0 6px; }
+.tool-panel h2 { font-size: 13px; overflow-wrap: anywhere; }
+.tool-panel h3, .tool-panel .scope { font-size: 11px; color: var(--muted); }
+.tool-panel main button { display: block; text-align: left; width: 100%; padding: 4px; }
+.tool-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }

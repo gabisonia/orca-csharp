@@ -55,15 +55,16 @@ for (const name of [
   await cp(name, path.join(out, name), { recursive: true })
 // Orca serves HTML frames from its own origin. Keep styles and the sidebar script
 // in the entry document so both the isolated and sandboxed frame loaders can use them.
-for (const dir of ['editor', 'panel']) {
+for (const dir of ['editor', 'panel', 'problems']) {
+  await mkdir(path.join(out, dir), { recursive: true })
   const entry = path.join(out, dir, 'index.html')
   let html = await readFile(path.join(dir, 'index.html'), 'utf8')
   for (const [link, href] of html.matchAll(/<link rel="stylesheet" href="([^"]+)"\s*\/?>/g)) {
     const css = await readFile(path.join(dir, href), 'utf8')
     html = html.replace(link, () => '<style>' + css + '</style>')
   }
-  if (dir === 'panel') {
-    const panel = await build({ ...shared, entryPoints: ['panel/main.js'], write: false, format: 'esm' })
+  if (dir !== 'editor') {
+    const panel = await build({ ...shared, entryPoints: [path.join(dir, 'main.js')], write: false, format: 'esm' })
     const js = panel.outputFiles[0].text
     html = html.replace(
       '<script type="module" src="./main.js"></script>',

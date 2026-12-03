@@ -4,13 +4,14 @@
   "id": "csharp",
   "name": "C#",
   "description": "Edit C# with Roslyn completion, diagnostics and solution-wide navigation.",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "engines": { "orca": ">=1.4.285" },
   "main": "worker.mjs",
   "capabilities": [{ "kind": "workspace:read" }, { "kind": "workspace:write" }],
   "contributes": {
     "panels": [
-      { "id": "solution-explorer", "title": "Solution Explorer", "icon": "layers", "entry": "panel/index.html" }
+      { "id": "solution-explorer", "title": "Solution Explorer", "icon": "layers", "entry": "panel/index.html" },
+      { "id": "problems", "title": "Problems", "icon": "list", "entry": "problems/index.html" }
     ],
     "customEditors": [
       {
