@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { fileHint } from '../src/file-hint.mjs'
 import { chromium } from 'playwright-core'
 
 test('packaged editor handles Orca document changes, read-only tabs and keyboard navigation', async (t) => {
@@ -19,7 +20,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
-  let referenceReply, countReply, externalDefinition, implementationReply, targetsReply, completionReply, prepareReply, autoBindReply, semanticReply
+  let coverageHash, referenceReply, countReply, externalDefinition, implementationReply, targetsReply, completionReply, prepareReply, autoBindReply, semanticReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Copy/Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
@@ -33,6 +34,8 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     await page.exposeFunction('worker', async (name, input) => {
       switch (name) {
         case 'prepare': return prepareReply?.(input) ?? null
+        case 'coverageInfo': return coverageHash || null
+        case 'coverageLines': return [[1, true], [2, false]]
         case 'autoBind': return autoBindReply?.(input) ?? null
         case 'files':
           return {
@@ -346,6 +349,21 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     await caller.getByRole('menuitem', { name: 'Hide reference counts' }).click()
     await caller.evaluate(text => window.replace(text, false), files['Caller.cs'])
     referenceReply = countReply = null
+  })
+  await t.test('coverage marks have distinct shapes in both themes and can be hidden', async () => {
+    coverageHash = fileHint(files['Caller.cs']).hash
+    await caller.evaluate(() => window.events.coverageChanged({}))
+    for (const theme of ['light', 'dark']) {
+      await caller.evaluate(mode => document.documentElement.className = mode, theme)
+      await caller.getByTitle('Covered line', { exact: true }).waitFor()
+      assert.equal(await caller.locator('.cs-covered').textContent(), '✓')
+      assert.equal(await caller.locator('.cs-uncovered').textContent(), '×')
+    }
+    await caller.getByRole('button', { name: 'C# editor actions' }).click()
+    await caller.getByRole('menuitem', { name: 'Hide line coverage' }).click()
+    assert.equal(await caller.locator('.cs-covered').count(), 0)
+    coverageHash = null
+    await caller.evaluate(() => window.events.coverageChanged({}))
   })
   await t.test('external definitions open at the identifier and leave the caller intact', async () => {
     externalDefinition = [{ path: 'Library · Metadata', source: 'class Marker', range: {

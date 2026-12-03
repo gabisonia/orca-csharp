@@ -446,3 +446,7 @@ h2 {
 #debugger pre { white-space: pre-wrap; font: .9em var(--mono); }
 
 .cs-tests { cursor: pointer; color: var(--type); }
+
+.cs-covered { color: var(--type); }
+.cs-uncovered { color: var(--error); }
+.cs-coverage { padding: 0 2px; }

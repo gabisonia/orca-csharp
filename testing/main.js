@@ -44,11 +44,34 @@ function render() {
     }
   }
 }
+async function coverageReport() {
+  const node = document.querySelector('#coverage-report'), current = generation, groups = new Map()
+  let offset = 0, token
+  for (;;) {
+    const page = await request('coverageSummary', { workspaceId, offset })
+    if (current !== generation || (offset && token !== page.token)) return
+    token = page.token
+    for (const file of page.rows) {
+      if (!groups.has(file.project)) groups.set(file.project, [])
+      groups.get(file.project).push(file)
+    }
+    if (page.rows.length < 80) break
+    offset += page.rows.length
+  }
+  node.replaceChildren()
+  for (const [project, files] of groups) {
+    const covered = files.reduce((sum, f) => sum + f.covered, 0), total = files.reduce((sum, f) => sum + f.total, 0)
+    const parent = group(project + ' · ' + covered + '/' + total + ' lines', node)
+    for (const file of files) button(parent, file.path + ' · ' + file.covered + '/' + file.total,
+      () => request('openCoverage', { workspaceId, token, path: file.path }))
+  }
+}
 function controls() {
   projects.disabled = busy
-  for (const id of ['discover', 'discover-workspace', 'run']) document.getElementById(id).disabled = busy || !projects.length
+  for (const id of ['discover', 'discover-workspace', 'run', 'coverage']) document.getElementById(id).disabled = busy || !projects.length
 }
 async function run(action, project, name, current) {
+  if (action === 'coverage') document.querySelector('#coverage-report').replaceChildren()
   const result = await start(action, project, name ? { test: name } : {})
   if (!result || current !== generation) return
   const rows = action === 'discover' ? new Map() : results.get(project) || new Map()
@@ -56,6 +79,7 @@ async function run(action, project, name, current) {
     for (const row of await request('testRows', { token: result.token, offset })) rows.set(row.name, row)
     if (current !== generation) return
   }
+  if (action === 'coverage') await coverageReport()
   results.set(project, rows)
   render()
   status.textContent = result.testCount + (action === 'discover' ? ' tests discovered' : ' test results')
@@ -90,10 +114,11 @@ async function refresh() {
     projects.replaceChildren(...data.projects.map(p => new Option(p, p)))
     if (data.projects.includes(previous)) projects.value = previous
     controls()
+    await coverageReport()
     if (!projects.length) status.textContent = 'No C# projects in this workspace.'
   } catch (error) { status.textContent = error.message }
 }
-for (const [id, action] of [['discover', 'discover'], ['discover-workspace', 'workspace'], ['run', 'test']])
+for (const [id, action] of [['discover', 'discover'], ['discover-workspace', 'workspace'], ['run', 'test'], ['coverage', 'coverage']])
   document.getElementById(id).onclick = () => execute(action).catch(error => { status.textContent = error.message })
 orca.on('workspace.changed', refresh)
 refresh()

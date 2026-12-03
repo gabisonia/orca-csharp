@@ -11,6 +11,7 @@ import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
 import { semanticField, setSemantic, semanticMarks } from './semantic.js'
 import { hintField, setHints, hintWidgets } from './inlay.js'
+import { coverageGutter, setCoverage } from './coverage.js'
 import { testGutter, setTests } from './tests.js'
 import { debugGutter, renderDebugger } from './debug.js'
 import { countField, setCounts, referenceWidgets } from './references.js'
@@ -240,6 +241,7 @@ let semanticTimer, semanticRequest
 function colorViewport() {
   scheduleHints()
   scheduleCounts()
+  scheduleCoverage()
   clearTimeout(semanticTimer)
   semanticRequest?.abort()
   if (!bound) return
@@ -518,6 +520,7 @@ async function attach(response, path, target) {
   try {
     await sync()
     const scope = bound
+    void refreshCoverage()
     call('debugStatus').then(model => { if (bound === scope) renderDebugger(view, model, run(debugCommand)) }).catch(() => {})
     return true
   } catch (error) {
@@ -886,6 +889,41 @@ function openSearch() {
     return call(name, input, options)
   })
 }
+let coverageHash, coverageTimer, coverageDocument, coverageMatches, coverageSequence = 0, coverageRefresh = 0
+let hideCoverage = preference('Hide coverage')
+function scheduleCoverage() {
+  clearTimeout(coverageTimer)
+  const sequence = ++coverageSequence
+  if (!coverageHash || !bound || hideCoverage) return
+  coverageTimer = setTimeout(async () => {
+    const doc = view.state.doc
+    if (coverageDocument !== doc) {
+      coverageDocument = doc
+      coverageMatches = fileHint(doc.toString()).hash === coverageHash
+    }
+    if (!coverageMatches) return
+    const first = doc.lineAt(view.viewport.from).number, last = doc.lineAt(view.viewport.to).number
+    const rows = await call('coverageLines', { hash: coverageHash, first, last }).catch(() => null)
+    if (rows && sequence === coverageSequence && doc === view.state.doc) view.dispatch({ effects: setCoverage.of(rows) })
+  }, 150)
+}
+async function refreshCoverage() {
+  const scope = bound, refresh = ++coverageRefresh
+  ++coverageSequence
+  coverageHash = coverageDocument = null
+  view.dispatch({ effects: setCoverage.of([]) })
+  if (!scope) return
+  const hash = await call('coverageInfo').catch(() => null)
+  if (bound !== scope || refresh !== coverageRefresh) return
+  coverageHash = hash
+  scheduleCoverage()
+}
+function toggleCoverage() {
+  hideCoverage = !hideCoverage
+  rememberPreference('Hide coverage', hideCoverage)
+  view.dispatch({ effects: setCoverage.of([]) })
+  scheduleCoverage()
+}
 let testTimer, testRequest
 function scheduleTestMarkers() {
   clearTimeout(testTimer)
@@ -951,6 +989,7 @@ function menu(x, y) {
   box.replaceChildren()
   for (const [label, fn] of [
     ...actions,
+    ...(coverageHash ? [[hideCoverage ? 'Show line coverage' : 'Hide line coverage', toggleCoverage]] : []),
     [showCounts ? 'Hide reference counts' : 'Show reference counts', toggleCounts],
     ...hintOptions.map(([kind, name]) => [(hintKinds.has(kind) ? 'Hide ' : 'Show ') + name.toLowerCase(), () => toggleHints(kind, name)]),
     [bound ? 'Change connected file…' : 'Connect this file…', connect],
@@ -1024,7 +1063,7 @@ async function start() {
         highlightSelectionMatches({ wholeWords: true }),
         wrap.of([]),
         signatureField,
-        semanticField, hintField, countField, debugGutter(run(toggleBreakpoint)), testGutter(testActions),
+        semanticField, hintField, countField, debugGutter(run(toggleBreakpoint)), testGutter(testActions), coverageGutter,
         peekField,
         syntaxHighlighting(colors),
         indentUnit.of('    '),
@@ -1240,6 +1279,7 @@ async function start() {
     if (!bound && diskHint.hash === hash) revealInitial(range)
   })
   onEditorEvent('reveal', (p) => reveal(p.range))
+  onEditorEvent('coverageChanged', refreshCoverage)
   onEditorEvent('debugState', (model) => renderDebugger(view, model, run(debugCommand)))
   onEditorEvent('refresh', () => { scheduleCounts(true); diagnostics() })
   onEditorEvent('referencesChanged', () => scheduleCounts(true))

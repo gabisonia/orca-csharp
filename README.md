@@ -75,6 +75,8 @@ Use **Quick Fix** on an unresolved type to choose a namespace or on an unused im
 - Choose **More… → Set startup project…** on an executable project, select a launch profile, and run it. The Run button in the Explorer toolbar reuses the saved selection for that workspace. **Stop** ends the process.
 - In **Test Explorer**, select a VSTest-compatible project and choose **Discover tests**. Choose **Discover workspace** to group tests by project and class. Repeat discovery after adding or renaming tests. Click a test to run it, choose **Debug** to stop on its breakpoints, or use **Run project tests**. The C# gutter also has Run actions beside test classes and Run/Debug beside test methods. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
 
+Choose **Run with coverage** in Test Explorer for a test project that references `coverlet.collector`. The report lists covered and executable lines by project and source file. Open a file to see ✓ and × in its gutter. **Hide line coverage** in the editor menu toggles the marks. A new coverage run replaces the previous report.
+
 ## Managed debugging
 
 Install [NetCoreDbg](https://github.com/Samsung/netcoredbg/releases) for your operating system and architecture. Put its executable on the Orca worker’s PATH, set `ORCA_NETCOREDBG` to its absolute path, or extract its directory to `~/.local/share/orca-csharp/netcoredbg`.

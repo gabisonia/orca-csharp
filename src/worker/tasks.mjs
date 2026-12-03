@@ -3,6 +3,7 @@ import os from 'node:os'
 import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { launchSettings } from './launch.mjs'
+import { readCoverage } from './coverage.mjs'
 import { testResults } from './test-results.mjs'
 import { createInterface } from 'node:readline'
 import { spawn } from 'node:child_process'
@@ -37,9 +38,9 @@ async function testHostChild(pid, runner) {
   }
   throw Error('VSTest did not report a child of the selected test run.')
 }
-export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore, attachTest, startups = new Map() }) {
+export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore, attachTest, binding, coverageChanged = () => {}, startups = new Map() }) {
   const runs = new Map()
-  const discoveries = new Map(), failures = new Map()
+  const discoveries = new Map(), failures = new Map(), coverage = new Map()
   register('launchProfiles', async ({ workspaceId, target }) => {
     const ws = await workspace()
     if (ws.id !== workspaceId || !(await indexFor(ws).read()).projects.includes(target)) throw Error('Select a workspace project.')
@@ -69,7 +70,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
   register('startTask', async ({ workspaceId, target, action, test, methods, profile }, id) => {
     const ws = await workspace()
     const snapshot = explorers.get(ws.id)
-    const testing = ['discover', 'test', 'debugTest'].includes(action)
+    const testing = ['discover', 'test', 'debugTest', 'coverage'].includes(action)
     const allowed = testing || action === 'run' ? (await indexFor(ws).read()).projects.includes(target) :
       snapshot?.projects.includes(target) || snapshot?.layouts.has(target)
     if (ws.id !== workspaceId || !allowed)
@@ -93,9 +94,10 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     if (action === 'rebuild') args.push('-t:Rebuild')
     if (action === 'discover') args.push('--list-tests')
     let directory
-    if (action === 'test' || action === 'debugTest') {
+    if (['test', 'debugTest', 'coverage'].includes(action)) {
       directory = mkdtempSync(path.join(os.tmpdir(), 'orca-vstest-'))
       args.push('--logger', 'trx', '--results-directory', directory)
+      if (action === 'coverage') args.push('--collect', 'XPlat Code Coverage;Format=cobertura')
       if (methods) {
         const filters = methods.map(method => 'FullyQualifiedName=' + method.replace(/[\\()&|=!~]/g, c => '\\' + c))
         args.push('--filter', filters.map(f => '(' + f + ')').join('|'))
@@ -107,6 +109,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     const token = randomUUID()
     const run = { token, target, action, workspaceId, state: 'running', output: '', errors: [], tests: [] }
     runs.set(id, run)
+    if (action === 'coverage') { coverage.set(ws.id, { token, files: new Map() }); coverageChanged(ws) }
     const child = run.child = spawn(dotnet(), args, {
       cwd: ws.root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
       env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1', ...(action === 'debugTest' ? { VSTEST_HOST_DEBUG: '1' } : {}) },
@@ -156,6 +159,13 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       try {
         if (directory) {
           run.tests = await testResults(directory)
+          if (action === 'coverage' && !run.cancelled) {
+            const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects)
+            if (coverage.get(ws.id)?.token === token && !run.cancelled) {
+              coverage.set(ws.id, { token, files })
+              coverageChanged(ws)
+            }
+          }
           const known = discoveries.get(key) || new Set()
           for (const result of run.tests) {
             known.add(result.name)
@@ -179,6 +189,33 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       if (action === 'restore') onRestore(ws, run.state === 'passed' ? target : null)
     })
     return { token }
+  })
+  register('coverageSummary', async ({ workspaceId, offset = 0 }) => {
+    const ws = await workspace()
+    if (ws.id !== workspaceId) throw Error('The active workspace changed.')
+    const report = coverage.get(ws.id)
+    const rows = [...(report?.files.values() || [])].slice(offset, offset + 80).map(file => ({
+      path: file.path, project: file.project, total: file.lines.size,
+      covered: [...file.lines.values()].filter(Boolean).length,
+    }))
+    return { token: report?.token, rows }
+  })
+  register('openCoverage', async ({ workspaceId, token, path: rel }) => {
+    const ws = await workspace(), report = coverage.get(ws.id), file = report?.files.get(rel)
+    if (ws.id !== workspaceId || report?.token !== token || !file) throw Error('Refresh the coverage report.')
+    const line = [...file.lines.keys()].sort((a, b) => a - b)[0] - 1
+    const start = { line, character: 0 }
+    await openFile(ws, rel, { start, end: start })
+  })
+  register('coverageInfo', (_, id) => {
+    const tab = binding(id)
+    return coverage.get(tab.ws.id)?.files.get(path.relative(tab.ws.root, tab.file))?.hash || null
+  })
+  register('coverageLines', ({ hash, first, last }, id) => {
+    const tab = binding(id)
+    const file = coverage.get(tab.ws.id)?.files.get(path.relative(tab.ws.root, tab.file))
+    if (!file || file.hash !== hash) return []
+    return [...file.lines].filter(([line]) => line >= first && line <= last)
   })
   register('testRows', async ({ token, offset = 0 }, id) => {
     const run = runs.get(id)

@@ -9,7 +9,7 @@ export function taskOutput(request, section, currentWorkspace) {
     if (current?.workspaceId === currentWorkspace()) return
     const generation = ++sequence, workspaceId = currentWorkspace()
     current = { workspaceId }
-    const label = { restore: 'Restore', build: 'Build saved files', clean: 'Clean', rebuild: 'Rebuild', watch: 'Watch', run: 'Run', discover: 'Discover tests', test: 'Run tests', debugTest: 'Debug test' }[action]
+    const label = { restore: 'Restore', build: 'Build saved files', clean: 'Clean', rebuild: 'Rebuild', watch: 'Watch', run: 'Run', discover: 'Discover tests', test: 'Run tests', debugTest: 'Debug test', coverage: 'Run with coverage' }[action]
     section.hidden = false
     title.textContent = label + ' · ' + target
     output.textContent = 'Starting…'

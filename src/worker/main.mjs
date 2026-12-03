@@ -248,7 +248,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   const startups = new Map()
   const debuggerService = managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups })
   const stopTasks = projectTasks({
-    startups, attachTest: debuggerService.attachTest,
+    startups, attachTest: debuggerService.attachTest, binding,
+    coverageChanged(ws) { for (const tab of tabs.values()) if (tab.ws.id === ws.id) post(tab, 'coverageChanged', {}) },
     register, workspace, explorers, indexFor, openFile,
     onRestoreStart: ws => indexFor(ws).beginRestore(),
     onRestore: (ws, target) => { if (!stopped) indexFor(ws).endRestore(target) },
