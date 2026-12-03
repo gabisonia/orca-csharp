@@ -191,6 +191,7 @@ test(
       await page.setViewportSize({ width: 1060, height: 480 })
     }
 
+    assert.ok(await panel.getByRole('button', { name: 'Reveal Active File' }).isDisabled())
     await item('App').focus()
     await item('App').press('ArrowRight')
     await item('Caller.cs').waitFor()
@@ -256,6 +257,14 @@ test(
     await callerFrame.getByRole('option', { name: /IGreeting.cs/ }).waitFor()
     await search.press('Enter')
     await bind('Core/IGreeting.cs')
+    await panel.getByRole('button', { name: 'Reveal Active File' }).click()
+    await item('IGreeting.cs').waitFor()
+    assert.equal(await item('IGreeting.cs').getAttribute('aria-selected'), 'true')
+    assert.equal(await item('App').getAttribute('aria-expanded'), 'true')
+    await item('Core').click()
+    await item('Contracts').click()
+    await item('Libraries').click()
+    await item('Caller.cs').focus()
     await showTab('App/Caller.cs')
     await panel.getByRole('button', { name: 'Quick Open', exact: true }).click()
     const panelSearch = panel.getByRole('combobox', { name: 'Search files or symbols' })

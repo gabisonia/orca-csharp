@@ -16,6 +16,17 @@
         padding: 0 6px 0 10px;
         height: 34px;
       }
+      header button {
+        display: grid;
+        place-items: center;
+        flex: 0 0 24px;
+        height: 24px;
+        padding: 3px;
+      }
+      header button:disabled {
+        opacity: .4;
+        cursor: default;
+      }
       h1 {
         font-size: 11px;
         font-weight: 650;
@@ -137,6 +148,9 @@
     <header>
       <h1>Solution Explorer</h1>
       <button id="quick" aria-label="Quick Open" title="Quick Open"><i class="search-icon"></i></button>
+      <button id="reveal" title="Reveal Active File" aria-label="Reveal Active File" disabled>
+        <svg class="icon" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.3"/><path d="M8 1v3m0 8v3M1 8h3m8 0h3"/><circle cx="8" cy="8" r="1"/></svg>
+      </button>
       <button id="refresh" title="Refresh Solution Explorer" aria-label="Refresh Solution Explorer">↻</button>
     </header>
     <select id="solution" aria-label="Choose a solution" hidden></select>

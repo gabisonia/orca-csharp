@@ -28,6 +28,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     choices = new Map(),
     jumps = new Map(),
     explorers = new Map(),
+    activeEditors = new Map(),
     treeStates = new Map()
   const indexes = new Map(),
     preparing = new Map(),
@@ -109,6 +110,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     }, 30000)
     server.idleTimer.unref()
   }
+  function activeFile(ws) {
+    const tab = tabs.get(activeEditors.get(ws.id))
+    return tab ? { project: tab.project, target: tab.target, path: path.relative(ws.root, tab.file) } : null
+  }
+  function notifyExplorer(ws) {
+    const explorer = explorers.get(ws.id)
+    if (explorer) post(explorer, 'activeFile', { workspaceId: ws.id, file: activeFile(ws) })
+  }
   async function release(id, clearChoice = true) {
     if (clearChoice) choices.delete(id)
     preparing.get(id)?.abort()
@@ -117,6 +126,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     clearTimeout(tab.expiry)
     previews.delete(id)
     const connected = tabs.delete(id)
+    if (activeEditors.get(tab.ws.id) === id) {
+      activeEditors.delete(tab.ws.id)
+      notifyExplorer(tab.ws)
+    }
     const server = servers.get(tab.group)
     if (connected) await server?.closeDocument(tab.uri)
     retireWhenIdle(tab.group, server)
@@ -137,11 +150,11 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         return { error: e.message || String(e) }
       }
     })
-  register('solutions', async ({ solution, workspaceId, refresh }) => {
+  register('solutions', async ({ solution, workspaceId, refresh }, id) => {
     const ws = await workspace()
     if (workspaceId && ws.id !== workspaceId) throw Error('The active workspace changed.')
     const previous = explorers.get(ws.id)
-    const snapshot = { ws, solution: solution ?? previous?.solution, contents: new Map() }
+    const snapshot = { ws, id, solution: solution ?? previous?.solution, contents: new Map() }
     explorers.set(ws.id, snapshot)
     const cache = indexFor(ws)
     if (refresh) cache.invalidate(true)
@@ -158,6 +171,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     snapshot.projects = snapshot.solution ? index.projects.filter(project => members.has(project)) : index.projects
     const tree = treeStates.get(key(ws.id, snapshot.solution))
     return {
+      activeFile: activeFile(ws),
       tree: tree ? { selected: tree.selected, expanded: [...tree.expanded] } : null,
       workspaceId: ws.id,
       solutions: index.solutions,
@@ -362,6 +376,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       id,
       ws,
       file,
+      project: choice.owner.project,
       target,
       group: key(ws.id, target),
       uri: pathToFileURL(file).href,
@@ -395,6 +410,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         retireWhenIdle(previous, server)
         if (tab.text !== undefined) await (await service(tab)).sync(tab.uri, tab.text)
       }
+      tab.project = owner.project
+      if (activeEditors.get(tab.ws.id) === tab.id) notifyExplorer(tab.ws)
       tab.membership = generation
       lastTargets.set(tab.ws.id, owner.target)
       post(tab, 'scope', { ...owner, path: path.relative(tab.ws.root, tab.file) })
@@ -405,6 +422,15 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       tab.checking = null
     }
   }
+  register('editorActive', ({ active }, id) => {
+    const tab = tabs.get(id)
+    if (!tab) return
+    const wasActive = activeEditors.get(tab.ws.id) === id
+    if (Boolean(active) === wasActive) return
+    if (active) activeEditors.set(tab.ws.id, id)
+    else activeEditors.delete(tab.ws.id)
+    notifyExplorer(tab.ws)
+  })
   register('sync', async ({ revision, text, part, last }, id) => {
     const tab = binding(id)
     if (revision < tab.revision) return

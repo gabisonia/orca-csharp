@@ -370,8 +370,13 @@ function setScope(response, path, target) {
   )
   $('crumbs').title = path + ' · ' + target
 }
+let frameVisible = false
+function announceActive() {
+  if (bound) call('editorActive', { active: !document.hidden && (frameVisible || document.hasFocus()) }).catch(showError)
+}
 async function attach(response, path, target) {
   setScope(response, path, target)
+  announceActive()
   beginLease()
   sent = -1
   try {
@@ -901,9 +906,17 @@ async function start() {
   }
   document.addEventListener('visibilitychange', prepareVisibleTab, { signal: preparation.signal })
   prepareVisibleTab()
+  const visibility = new IntersectionObserver(([entry]) => {
+    frameVisible = entry.isIntersecting
+    announceActive()
+  })
+  visibility.observe(document.documentElement)
+  window.addEventListener('focus', announceActive)
+  document.addEventListener('visibilitychange', announceActive)
   window.addEventListener(
     'pagehide',
     () => {
+      visibility.disconnect()
       preparation.abort()
       bound = null
       lease?.abort()

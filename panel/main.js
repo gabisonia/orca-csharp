@@ -102,9 +102,13 @@ function highlightBranch(row) {
   for (let i = 0; i < visible.length; i++)
     tree.children[i].classList.toggle('in-branch', Boolean(branch && visible[i].key.startsWith(branch.key + '/')))
 }
-function render(focus = tree.contains(document.activeElement)) {
+function treeRoots() {
   const roots = model.layouts.map(solutionTree)
   for (const path of model.looseProjects) roots.push(projectNode(path, null))
+  return roots
+}
+function render(focus = tree.contains(document.activeElement)) {
+  const roots = treeRoots()
   visible = []
   function add(row, level) {
     visible.push({ ...row, level })
@@ -183,11 +187,16 @@ function render(focus = tree.contains(document.activeElement)) {
   )
   if (focus) tree.querySelector('[tabindex="0"]')?.focus()
 }
-async function loadProject(project) {
-  if (files.has(project)) return
+function loadProject(project) {
+  if (files.has(project)) return files.get(project).pending
+  const entry = {}
+  files.set(project, entry)
+  entry.pending = readProject(project)
+  return entry.pending
+}
+async function readProject(project) {
   const current = generation
   const cache = files
-  cache.set(project, {})
   try {
     const items = []
     let page
@@ -233,6 +242,7 @@ async function refresh(solution, workspaceId, force = false) {
     const next = await request('solutions', input)
     if (current !== generation) return
     model = next
+    setActiveFile(next.activeFile)
     files = new Map()
     const key = JSON.stringify([model.workspaceId, model.solution])
     if (!workspaces.has(key)) {
@@ -262,11 +272,55 @@ async function refresh(solution, workspaceId, force = false) {
     if (current === generation && focused) render(true)
   } catch (error) {
     if (current !== generation) return
+    setActiveFile(null)
     tree.replaceChildren()
     picker.hidden = true
     message.textContent = error.message
   }
 }
+const revealButton = document.querySelector('#reveal')
+let active
+function setActiveFile(file) {
+  active = file
+  revealButton.disabled = !file
+}
+async function revealActiveFile() {
+  const file = active
+  if (!file) return
+  const workspaceId = model.workspaceId
+  if (model.solution && model.solution !== file.target)
+    await refresh(model.solutions.includes(file.target) ? file.target : '', workspaceId)
+  if (model.workspaceId !== workspaceId || active?.path !== file.path || active?.project !== file.project) return
+  const current = generation
+  await loadProject(file.project)
+  if (generation !== current || active?.path !== file.path || active?.project !== file.project) return
+  const roots = treeRoots()
+  const root = roots.find(r => r.path === file.target) || roots.find(r => r.path === file.project)
+  function find(row) {
+    if (row.kind === 'file') return row.path === file.path && row.project === file.project ? row : null
+    if (row.kind === 'project' && row.path !== file.project) return null
+    for (const child of row.children) {
+      const match = find(child)
+      if (match) return match
+    }
+  }
+  const match = root && find(root)
+  if (!match) return
+  for (let parent = match.parent; parent; parent = parent.parent) {
+    if (!state.expanded.has(parent.key)) {
+      state.expanded.add(parent.key)
+      remember({ expanded: parent.key })
+    }
+  }
+  state.selected = match.key
+  remember({ selected: match.key })
+  render(true)
+  tree.querySelector('[tabindex="0"]').scrollIntoView({ block: 'nearest' })
+}
+revealButton.onclick = () => revealActiveFile().catch(error => { message.textContent = error.message })
+orca.plugin.on('activeFile', ({ workspaceId, file }) => {
+  if (model?.workspaceId === workspaceId) setActiveFile(file)
+})
 document.querySelector('#quick').onclick = () => quickOpen(request)
 picker.onchange = () => refresh(picker.value, model.workspaceId)
 document.querySelector('#refresh').onclick = () => refresh(undefined, undefined, true)
