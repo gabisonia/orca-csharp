@@ -77,9 +77,10 @@ const colors = HighlightStyle.define([
   { tag: [tags.meta, tags.processingInstruction], color: 'var(--keyword)' },
 ])
 const access = new Compartment()
+let renameLock
 const writable = () => [
-  EditorState.readOnly.of(session.readOnly),
-  EditorView.editable.of(!session.readOnly),
+  EditorState.readOnly.of(session.readOnly || Boolean(renameLock)),
+  EditorView.editable.of(!session.readOnly && !renameLock),
   EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': String(session.readOnly) }),
 ]
 function reveal(range) {
@@ -668,6 +669,55 @@ async function signature() {
   if (view.state.selection.main.head !== pos || version !== popupVersion) return
   view.dispatch({ effects: setSignature.of(signatureTip(pos, result)) })
 }
+async function renameSymbol() {
+  if (session.readOnly) return
+  if (!bound) return connect(renameSymbol, 'Rename Symbol')
+  const head = view.state.selection.main.head, doc = view.state.doc, rev = revision
+  const word = view.state.wordAt(head)
+  if (!word) return status('Select a symbol to rename.')
+  const dialog = $('rename'), input = $('rename-name'), submit = $('rename-submit')
+  let preview, generation = 0
+  function reset() {
+    generation++
+    preview = null
+    submit.textContent = 'Preview'
+    submit.disabled = false
+    $('rename-files').replaceChildren()
+    $('rename-status').textContent = ''
+  }
+  reset()
+  input.value = doc.sliceString(word.from, word.to)
+  input.oninput = reset
+  $('rename-cancel').onclick = () => dialog.close()
+  dialog.onclose = () => { generation++; view.focus() }
+  dialog.querySelector('form').onsubmit = async event => {
+    event.preventDefault()
+    const current = generation
+    submit.disabled = true
+    try {
+      if (rev !== revision) throw Error('The document changed. Open Rename again.')
+      if (preview) {
+        await call('applyRename', { token: preview.token })
+        dialog.close()
+        return
+      }
+      await sync()
+      const result = await call('renamePreview', { position: at(doc, head), revision: rev, newName: input.value })
+      if (generation !== current || !dialog.open) return
+      if (!result.files.length) throw Error('No editable references found.')
+      for (const file of result.files) {
+        const row = document.createElement('p')
+        row.textContent = file.path + ' · lines ' + [...new Set(file.lines)].join(', ')
+        $('rename-files').append(row)
+      }
+      preview = result
+      submit.textContent = 'Apply Rename'
+    } catch (error) { $('rename-status').textContent = error.message }
+    finally { if (current === generation) submit.disabled = false }
+  }
+  dialog.showModal()
+  input.select()
+}
 async function fileOutline() {
   if (!bound) return connect(fileOutline, 'File outline')
   const doc = view.state.doc
@@ -704,6 +754,7 @@ const actions = [
   ['Quick Open…', openSearch],
   ['Show Signature', signature],
   ['Go to Symbol in File…', fileOutline],
+  ['Rename Symbol…', renameSymbol],
   ['Quick Fix…', quickFix],
   ['Format Document', format],
   ['Toggle Line Comment', () => !session.readOnly && toggleLineComment(view)],
@@ -807,6 +858,7 @@ async function start() {
               },
             },
             shortcut('Mod-Shift-o', fileOutline),
+            shortcut('F2', renameSymbol),
             shortcut('Mod-.', quickFix),
             shortcut('F12', actions[0][1]),
             shortcut('Mod-F12', actions[1][1]),
@@ -941,6 +993,31 @@ async function start() {
     $('connect').hidden = true
     status('')
     diagnostics(0)
+  })
+  orca.plugin.on('renameEdit', async ({ token, phase, revision: expected, edits, ticket }) => {
+    let error
+    try {
+      if (phase === 'prepare') {
+        if (renameLock || session.readOnly || revision !== expected) throw Error('Buffer changed or is read-only.')
+        renameLock = { token, doc: view.state.doc }
+        view.dispatch({ effects: access.reconfigure(writable()) })
+      } else {
+        if (renameLock?.token !== token || session.readOnly) throw Error('Rename expired.')
+        if (phase === 'apply') {
+          if (view.state.doc !== renameLock.doc) throw Error('Buffer changed.')
+          applyTextEdits(edits, 'input.rename')
+          renameLock.after = view.state.doc
+        } else if (phase === 'rollback' && view.state.doc === renameLock.after) {
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: renameLock.doc } })
+        } else throw Error('Buffer changed during rename.')
+      }
+    } catch (e) { error = e.message }
+    await call('renameAck', { ticket, error: error || null })
+  })
+  orca.plugin.on('renameUnlock', ({ token }) => {
+    if (renameLock?.token !== token) return
+    renameLock = null
+    view.dispatch({ effects: access.reconfigure(writable()) })
   })
   orca.plugin.on('scope', (update) => {
     if (bound) setScope(update, update.path, update.target)

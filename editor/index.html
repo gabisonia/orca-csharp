@@ -32,6 +32,13 @@
       <p id="picker-message" aria-live="polite"></p>
       <button id="dismiss">Close</button>
     </dialog>
+    <dialog id="rename" aria-labelledby="rename-heading">
+      <h2 id="rename-heading">Rename Symbol</h2>
+      <form><label>New name <input id="rename-name" required autocomplete="off"></label>
+        <div id="rename-files"></div><p id="rename-status" role="status"></p>
+        <button type="submit" id="rename-submit">Preview</button>
+        <button type="button" id="rename-cancel">Cancel</button></form>
+    </dialog>
     <script type="module" src="./bundle.js"></script>
   </body>
 </html>

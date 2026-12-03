@@ -14,6 +14,7 @@ import {
   solutionLayouts,
 } from './workspace.mjs'
 import { workspaceIndex, searchFiles } from './search.mjs'
+import { renameService } from './rename.mjs'
 import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
 
@@ -153,6 +154,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         return { error: e.message || String(e) }
       }
     })
+  renameService({ register, tabs, binding, service, post })
   register('solutions', async ({ solution, workspaceId, refresh }, id) => {
     const ws = await workspace()
     if (workspaceId && ws.id !== workspaceId) throw Error('The active workspace changed.')
