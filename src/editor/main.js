@@ -33,8 +33,14 @@ const run =
     Promise.resolve()
       .then(() => fn(...args))
       .catch(showError)
+const editorInstance = [...crypto.getRandomValues(new Uint32Array(4))].join('-')
+function onEditorEvent(name, handler) {
+  orca.plugin.on(name, data => {
+    if (!data?.editorInstance || data.editorInstance === editorInstance) return handler(data)
+  })
+}
 async function call(name, input = {}, options) {
-  const reply = await orca.plugin.request(name, input, { timeoutMs: 120000, ...options })
+  const reply = await orca.plugin.request(name, { ...input, editorInstance }, { timeoutMs: 120000, ...options })
   if (reply.error) throw Object.assign(Error(reply.error), { code: reply.code })
   return reply.value
 }
@@ -1062,7 +1068,7 @@ async function start() {
     renameLock = null
     view.dispatch({ effects: access.reconfigure(writable()) })
   }
-  orca.plugin.on('renameEdit', async ({ token, phase, revision: expected, edits, ticket }) => {
+  onEditorEvent('renameEdit', async ({ token, phase, revision: expected, edits, ticket }) => {
     let error
     try {
       if (phase === 'prepare') {
@@ -1082,8 +1088,8 @@ async function start() {
     } catch (e) { error = e.message }
     await call('renameAck', { ticket, error: error || null })
   })
-  orca.plugin.on('renameUnlock', ({ token }) => unlockRename(token))
-  orca.plugin.on('scope', (update) => {
+  onEditorEvent('renameUnlock', ({ token }) => unlockRename(token))
+  onEditorEvent('scope', (update) => {
     if (bound) setScope(update, update.path, update.target)
   })
   function revealInitial(range) {
@@ -1092,12 +1098,12 @@ async function start() {
       reveal(range)
     }
   }
-  orca.plugin.on('destination', ({ hash, range }) => {
+  onEditorEvent('destination', ({ hash, range }) => {
     if (!bound && diskHint.hash === hash) revealInitial(range)
   })
-  orca.plugin.on('reveal', (p) => reveal(p.range))
-  orca.plugin.on('refresh', () => diagnostics())
-  orca.plugin.on('disconnected', ({ reason }) => {
+  onEditorEvent('reveal', (p) => reveal(p.range))
+  onEditorEvent('refresh', () => diagnostics())
+  onEditorEvent('disconnected', ({ reason }) => {
     if (!bound) return
     semanticRequest?.abort()
     view.dispatch({ effects: setSemantic.of(Decoration.none) })
@@ -1109,7 +1115,7 @@ async function start() {
   prepareOnDemand = (retry = false, force = false) => {
     if (autoConnection || bound || preparation.signal.aborted || $('picker').open) return autoConnection
     if (!force && Date.now() < retryAfter) return
-    if (!bound && diskHint.bytes) {
+    if (diskHint) {
       const hint = diskHint
       autoConnection = (async () => {
         let response

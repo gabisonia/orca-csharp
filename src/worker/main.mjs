@@ -28,6 +28,7 @@ let shutdown
 export function createWorker(orca, serverDir = toolDir, startServer = (options) => new Roslyn(options)) {
   const tabs = new Map(),
     previews = new Map(),
+    editorRoutes = new Map(),
     servers = new Map(),
     choices = new Map(),
     jumps = new Map(),
@@ -50,7 +51,11 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   }
   let stopped = false
   const key = (...parts) => JSON.stringify(parts)
-  const post = (tab, event, data) => orca.panels.post(event, data, { panel: tab.id })
+  function post(tab, event, data) {
+    const route = editorRoutes.get(tab.id)
+    orca.panels.post(event, route ? { ...data, editorInstance: route.instance } : data,
+      { panel: route?.panel ?? tab.id })
+  }
   async function workspace(workspaceId) {
     const id = workspaceId ?? (await orca.host.call('workspace.readContext'))?.workspaceId
     const { workspaces } = await orca.host.call('workspace.list')
@@ -206,7 +211,13 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   const register = (name, fn) =>
     orca.panels.handle(name, async (input, { panel, signal }) => {
       try {
-        return { value: (await fn(input || {}, panel.id, signal)) ?? null }
+        const perDocument = panel.surface === 'editor' && panel.documentId
+        const id = perDocument ? key(panel.id, panel.documentId) : panel.id
+        if (perDocument && input?.editorInstance)
+          editorRoutes.set(id, { panel: panel.id, instance: input.editorInstance })
+        const value = await fn(input || {}, id, signal, panel)
+        if (name === 'close') editorRoutes.delete(id)
+        return { value: value ?? null }
       } catch (e) {
         return { error: e.message || String(e), ...(e.code === 'unbound' ? { code: e.code } : {}) }
       }
@@ -361,8 +372,15 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (owner && membership === cache.membership) cache.owners.set(cacheKey, owner)
     return owner
   }
-  register('prepare', async ({ warm = true, background = false, ...input }, id, signal) => {
-    if (!input.hash) return
+  function documentIdentity(panel) {
+    const identity = panel.surface === 'editor' && panel.document
+    if (!identity) return null
+    if (!identity.workspaceId || !identity.path || (identity.hostId && identity.hostId !== 'local'))
+      throw Error('Open a local workspace file to connect Roslyn.')
+    return identity
+  }
+  register('prepare', async ({ warm = true, background = false, ...input }, id, signal, panel) => {
+    if (!input.hash || (!input.bytes && !documentIdentity(panel))) return
     // A reloaded editor frame may inherit a panel id that is still bound.
     // Keep the live buffer until the replacement verifies its source and binds.
     const previousTab = tabs.get(id)
@@ -374,18 +392,22 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const cancelled = () => signal.aborted || stopped
     let group, server
     try {
-      const ws = await workspace()
+      const identity = documentIdentity(panel)
+      const ws = await workspace(identity?.workspaceId)
       const cache = indexFor(ws)
       cache.refreshIfUnwatched()
       const { generation, membership } = cache
-      // A watcher can report a rename after this request. Verify against a fresh
-      // source inventory before automatically assigning a path to an anonymous tab.
-      const index = await cache.read(true)
+      const index = await cache.read(!identity)
       if (cancelled()) return
-      const matches = (await candidates(ws.root, index, input)).filter((row) => row.matches)
-      if (background && matches.length > 1) return { ambiguous: true }
-      if (matches.length !== 1 || !/\.cs$/i.test(matches[0].path)) return
-      const file = await resolveFile(ws.root, matches[0].path, /\.cs$/i)
+      let relative = identity?.path
+      if (!identity) {
+        const matches = (await candidates(ws.root, index, input)).filter(row => row.matches)
+        if (background && matches.length > 1) return { ambiguous: true }
+        if (matches.length !== 1) return
+        relative = matches[0].path
+      }
+      if (!/\.cs$/i.test(relative)) return
+      const file = await resolveFile(ws.root, relative, /\.cs$/i)
       const pending = jumps.get(key(ws.id, file))
       if (pending?.range && pending.expires > Date.now())
         post({ id }, 'destination', { hash: input.hash, range: pending.range })
@@ -398,7 +420,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         if (servers.get(group) !== server) return
       }
       if (cancelled() || tabs.get(id) !== previousTab) return
-      const preview = { ws, group, file, owner, generation, membership, preferred, hint: input }
+      const preview = { ws, group, file, owner, generation, membership, preferred, hint: input, identity }
       previews.set(id, preview)
       expireLease(id, preview)
       return true
@@ -451,18 +473,23 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     choice.owner = owner
     return owner ? [owner.target] : []
   })
-  register('autoBind', ({ hash }, id, signal) => verifiedBind(id, previews, hash, signal))
-  async function verifiedBind(id, pending, hash, signal) {
+  register('autoBind', ({ hash }, id, signal, panel) => verifiedBind(id, previews, hash, signal, documentIdentity(panel)))
+  async function verifiedBind(id, pending, hash, signal, identity) {
     const choice = pending.get(id)
     if (!choice?.owner || choice.hint?.hash !== hash) return null
-    const ws = await workspace()
+    if (identity?.path !== choice.identity?.path || identity?.workspaceId !== choice.identity?.workspaceId) return null
+    const ws = await workspace(identity?.workspaceId)
     if (ws.id !== choice.ws.id || ws.root !== choice.ws.root) return null
     const cache = indexFor(ws)
     if (cache.generation !== choice.generation || explorers.get(ws.id)?.solution !== choice.preferred) {
       const generation = cache.generation
-      const index = await cache.read(true)
-      const matches = (await candidates(ws.root, index, choice.hint)).filter((row) => row.matches)
-      if (matches.length !== 1 || path.resolve(ws.root, matches[0].path) !== choice.file) return null
+      const index = await cache.read(!identity)
+      if (identity) {
+        if (await resolveFile(ws.root, identity.path, /\.cs$/i) !== choice.file) return null
+      } else {
+        const matches = (await candidates(ws.root, index, choice.hint)).filter(row => row.matches)
+        if (matches.length !== 1 || path.resolve(ws.root, matches[0].path) !== choice.file) return null
+      }
       if (cache.membership !== choice.membership || explorers.get(ws.id)?.solution !== choice.preferred) {
         choice.owner = await ownerFor(ws, index, choice.file, signal)
         if (!choice.owner) return null
@@ -559,10 +586,13 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     else activeEditors.delete(tab.ws.id)
     notifyExplorer(tab.ws)
   })
-  register('sync', async ({ revision, text, part, last, connection }, id, signal) => {
+  register('sync', async ({ revision, text, part, last, connection }, id, signal, panel) => {
     let resumed
     if (!tabs.has(id) && part === 0 && connection?.workspaceId) {
       // The editor outlives an idle worker and retains the path it already verified.
+      const identity = documentIdentity(panel)
+      if (identity && (identity.workspaceId !== connection.workspaceId || identity.path !== connection.path))
+        throw Error('The active document changed. Reconnect this file.')
       const ws = await workspace(connection.workspaceId)
       const file = await resolveFile(ws.root, connection.path, /\.cs$/i)
       const index = await indexFor(ws).read()

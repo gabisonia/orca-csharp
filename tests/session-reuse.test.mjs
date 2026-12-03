@@ -53,7 +53,8 @@ function worker(t, root) {
   })
   t.after(stop)
   async function call(panel, name, args = {}) {
-    const reply = await handlers.get(name)(args, { panel: { id: panel } })
+    const caller = typeof panel === 'string' ? { id: panel } : panel
+    const reply = await handlers.get(name)(args, { panel: caller })
     assert.equal(reply.error, undefined, name + ': ' + reply.error)
     return reply.value
   }
@@ -66,6 +67,28 @@ function worker(t, root) {
   const sync = (id, text) => call(id, 'sync', { revision: 1, part: 0, last: true, text })
   return { call, open, sync, servers, warms, posts }
 }
+
+test('host document identity connects identical and unsaved buffers in separate editor tabs', async t => {
+  const root = await fixture(t, { First: '', Second: '' })
+  const saved = 'class Duplicate {}'
+  for (const name of ['First', 'Second']) await writeFile(path.join(root, name, 'Code.cs'), saved)
+  const { call } = worker(t, root)
+  const bind = async (name, text, documentId) => {
+    const file = name + '/Code.cs'
+    const panel = { surface: 'editor', id: 'shared', documentId, document: { workspaceId, path: file, hostId: null } }
+    const hint = fileHint(text)
+    assert.equal(await call(panel, 'prepare', { ...hint, warm: false }), true)
+    const result = await call(panel, 'autoBind', { hash: hint.hash })
+    assert.deepEqual([result.path, result.target], [file, name + '.slnx'])
+    return panel
+  }
+  const first = await bind('First', saved, 'one')
+  const second = await bind('Second', saved + ' // draft', 'two')
+  await call(first, 'close')
+  await bind('First', saved + ' // reopened', 'three')
+  await call(second, 'editorActive', { active: true })
+  assert.equal((await call('tree', 'solutions')).activeFile.path, 'Second/Code.cs')
+})
 
 test('Explorer warmup shares an in-flight session and linked files follow the selected project', async t => {
   const link = '<Compile Include="../Linked.cs" Link="External/Linked.cs"/>'
