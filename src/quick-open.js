@@ -139,12 +139,15 @@ export function quickOpen(request) {
     event.preventDefault()
   }
   dialog.querySelector('button').onclick = () => dialog.close()
-  dialog.onclose = () => {
+  function finish() {
+    window.removeEventListener('pagehide', finish)
     clearTimeout(timer)
     current?.abort()
     dialog.remove()
     ready.then(({ token }) => request('endSearch', { token })).catch(() => {})
   }
+  dialog.onclose = finish
+  window.addEventListener('pagehide', finish, { once: true })
   dialog.showModal()
   input.focus()
   update()
