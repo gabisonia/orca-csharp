@@ -171,21 +171,28 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const explorer = explorers.get(ws.id)
     if (explorer) post(explorer, 'activeFile', { workspaceId: ws.id, file: activeFile(ws) })
   }
+  function releasePreview(id) {
+    const preview = previews.get(id)
+    if (!preview) return
+    clearTimeout(preview.expiry)
+    previews.delete(id)
+    retireWhenIdle(preview.group, servers.get(preview.group))
+  }
   async function release(id, clearChoice = true) {
     if (clearChoice) choices.delete(id)
     preparing.get(id)?.abort()
-    const tab = tabs.get(id) || previews.get(id)
+    releasePreview(id)
+    const tab = tabs.get(id)
     if (!tab) return
     clearTimeout(tab.expiry)
-    previews.delete(id)
-    const connected = tabs.delete(id)
-    if (connected && tab.problems?.length) problemsChanged(tab.ws)
+    tabs.delete(id)
+    if (tab.problems?.length) problemsChanged(tab.ws)
     if (activeEditors.get(tab.ws.id) === id) {
       activeEditors.delete(tab.ws.id)
       notifyExplorer(tab.ws)
     }
     const server = servers.get(tab.group)
-    if (connected) await server?.closeDocument(tab.uri)
+    await server?.closeDocument(tab.uri)
     retireWhenIdle(tab.group, server)
   }
   function location(ws, item) {
@@ -354,11 +361,13 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (owner && membership === cache.membership) cache.owners.set(cacheKey, owner)
     return owner
   }
-  register('prepare', async ({ warm = true, ...input }, id, signal) => {
-    if (tabs.has(id) || !input.hash) return
+  register('prepare', async ({ warm = true, background = false, ...input }, id, signal) => {
+    if (!input.hash) return
+    // A reloaded editor frame may inherit a panel id that is still bound.
+    // Keep the live buffer until the replacement verifies its source and binds.
+    const previousTab = tabs.get(id)
     preparing.get(id)?.abort()
-    const previous = previews.get(id)
-    if (previous) await release(id)
+    releasePreview(id)
     const controller = new AbortController()
     preparing.set(id, controller)
     signal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
@@ -374,6 +383,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       const index = await cache.read(true)
       if (cancelled()) return
       const matches = (await candidates(ws.root, index, input)).filter((row) => row.matches)
+      if (background && matches.length > 1) return { ambiguous: true }
       if (matches.length !== 1 || !/\.cs$/i.test(matches[0].path)) return
       const file = await resolveFile(ws.root, matches[0].path, /\.cs$/i)
       const pending = jumps.get(key(ws.id, file))
@@ -387,7 +397,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         server = await service({ ws, target: owner.target, group })
         if (servers.get(group) !== server) return
       }
-      if (cancelled()) return
+      if (cancelled() || tabs.get(id) !== previousTab) return
       const preview = { ws, group, file, owner, generation, membership, preferred, hint: input }
       previews.set(id, preview)
       expireLease(id, preview)
@@ -793,7 +803,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   )
   function expireLease(id, tab) {
     tab.expiry = setTimeout(() => {
-      if ((tabs.get(id) || previews.get(id)) === tab) release(id, false).catch((e) => orca.log(e.message))
+      if (previews.get(id) === tab) releasePreview(id)
+      else if (tabs.get(id) === tab) release(id, false).catch((e) => orca.log(e.message))
     }, 10000)
     tab.expiry.unref()
   }

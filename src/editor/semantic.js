@@ -6,7 +6,9 @@ export const semanticField = StateField.define({
   create: () => Decoration.none,
   update(value, transaction) {
     for (const effect of transaction.effects) if (effect.is(setSemantic)) return effect.value
-    return transaction.docChanged ? Decoration.none : value
+    if (!transaction.docChanged) return value
+    const { changes } = transaction
+    return value.update({ filter: (from, to) => !changes.touchesRange(from, to) }).map(changes)
   },
   provide: field => EditorView.decorations.from(field),
 })

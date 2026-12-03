@@ -270,6 +270,7 @@ test(
     }
     await writeFile(path.join(root, duplicate), diskText)
     assert.equal(await call('caller', 'prepare', hint), null)
+    assert.deepEqual(await call('caller', 'prepare', { ...hint, background: true }), { ambiguous: true })
     assert.equal(await call('caller', 'autoBind', { hash: hint.hash }), null)
     assert.equal(runningServer, undefined)
     await waitForIndexedDuplicate(true)
@@ -284,6 +285,10 @@ test(
     assert.equal((await call('caller', 'autoBind', { hash: hint.hash })).path, 'App/Caller.cs')
     await sync('caller', diskText)
     assert.equal(runningServer, preparedServer)
+    // Orca may recreate the editor frame before the old panel lease expires.
+    assert.equal(await call('caller', 'prepare', hint), true)
+    assert.equal((await call('caller', 'autoBind', { hash: hint.hash })).path, 'App/Caller.cs')
+    await sync('caller', diskText)
     const original = texts.caller
     const position = { line: 4, character: original.split('\n')[4].indexOf('Greet("') + 2 }
     let definition

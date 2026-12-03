@@ -19,7 +19,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
-  let implementationReply, targetsReply, completionReply, prepareReply, autoBindReply
+  let implementationReply, targetsReply, completionReply, prepareReply, autoBindReply, semanticReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Copy/Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
@@ -59,6 +59,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
             return [{ path: 'Target.cs', range, preview: files['Target.cs'] }]
           if (input.method === 'implementation') return implementationReply(input.params.position)
           if (input.method === 'references') throw Error('Request timed out')
+          if (input.method === 'semanticTokens/range') return semanticReply?.() ?? null
           if (input.method === 'diagnostic') return { items: [] }
           return null
         case 'open': {
@@ -204,6 +205,27 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     } finally {
       await page.close()
       prepareReply = autoBindReply = completionReply = undefined
+    }
+  })
+  await t.test('a visible tab recovers its static class colors without an editor command', async () => {
+    const file = 'DeferredColors.cs'
+    files[file] = 'class Lookup { int Code() => ErrorCodes.Missing; }'
+    let attempts = 0
+    prepareReply = () => ++attempts > 1
+    autoBindReply = () => ({ path: file, workspaceId: 'fixture', target: 'Greetings.slnx' })
+    semanticReply = () => ({ legend: ['class'], data: [0, files[file].indexOf('ErrorCodes'), 10, 0, 1] })
+    const page = await tab(file)
+    try {
+      const receiver = page.locator('.cs-sem-class').filter({ hasText: /^ErrorCodes$/ })
+      await receiver.waitFor()
+      assert.ok(attempts >= 2)
+      await page.evaluate(() => window.events.disconnected({ reason: 'Roslyn exited' }))
+      await page.getByRole('button', { name: 'Reconnect' }).waitFor()
+      await receiver.waitFor()
+      assert.equal(await page.getByRole('button', { name: 'Reconnect' }).isVisible(), false)
+    } finally {
+      await page.close()
+      prepareReply = autoBindReply = semanticReply = undefined
     }
   })
   await t.test('ranked dot completion filters locally and incomplete lists re-query', async () => {

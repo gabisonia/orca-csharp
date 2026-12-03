@@ -22,6 +22,7 @@ test(
     await writeFile(path.join(root, 'Shared.cs'), 'class Shared {}')
     await writeFile(path.join(root, 'Core/Catalog.cs'), [
       'namespace Demo { public static class Names { public static int OldMember = 1; } }',
+      'namespace Demo { public static class ErrorCodes { public const int Missing = 7; } }',
       'namespace First { public class Book {} } namespace Second { public class Book {} }',
       ...Array.from({ length: 106 }, (_, i) => 'namespace Catalog { class Entry' + i + ' { void PageMarker() {} } }'),
     ].join('\n'))
@@ -584,15 +585,23 @@ test(
     assert.equal(await caller.locator('.cm-lineWrapping').count(), 0)
     await t.test('semantic symbols, live outline, import fixes and pagination', async () => {
       const sample = 'using System.Text;\nnamespace Area;\nclass Box { int field; public int Size => field; ' +
-        'class Inner { void Read(int parameter) {} void Read(string parameter) {} } Book Missing; }'
+        'class Inner { void Read(int parameter) {} void Read(string parameter) {} } Book Missing; }\n' +
+        'class Lookup { int Code() => Demo.ErrorCodes.Missing; int Count(string ErrorCodes) => ErrorCodes.Length; }'
       await caller.evaluate(text => window.replaceText(text), sample)
       for (const kind of ['namespace','class','method','property','field','parameter'])
         await caller.locator('.cs-sem-' + kind).first().waitFor()
+      const typeReceiver = caller.locator('.cs-sem-class').filter({ hasText: /^ErrorCodes$/ })
+      const parameterReceiver = caller.locator('.cs-sem-parameter').filter({ hasText: /^ErrorCodes$/ }).last()
+      await typeReceiver.waitFor()
+      await parameterReceiver.waitFor()
       for (const theme of ['dark','light']) {
         await caller.evaluate(mode => document.documentElement.className = mode, theme)
         const colors = await caller.evaluate(() => ['namespace','class','method','property','field','parameter']
           .map(k => getComputedStyle(document.querySelector('.cs-sem-' + k)).color))
         assert.equal(new Set(colors).size, 6)
+        const renderedColor = el => getComputedStyle(el.firstElementChild || el).color
+        assert.equal(await typeReceiver.evaluate(renderedColor), colors[1])
+        assert.equal(await parameterReceiver.evaluate(renderedColor), colors[5])
       }
       const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
       const editor = caller.locator('.cm-content')
@@ -603,6 +612,7 @@ test(
       })
       await page.keyboard.insertText('// inserted line\n')
       await staleColors.ready
+      assert.equal(await typeReceiver.count(), 1, 'an unrelated edit keeps the static receiver colored while Roslyn refreshes')
       await editor.press(mod + '+z')
       await caller.locator('.cs-sem-namespace').filter({ hasText: /^Area$/ }).waitFor()
       staleColors.release()

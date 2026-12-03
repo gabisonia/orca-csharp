@@ -983,7 +983,10 @@ async function start() {
       ],
     }),
   })
+  const preparation = new AbortController()
+  let retryAfter = 0, connectionTimer, reconnecting
   session.onReplace((value) => {
+    const previousHash = diskHint.hash
     diskHint = fileHint(value)
     replacing = true
     try {
@@ -997,6 +1000,7 @@ async function start() {
     } finally {
       replacing = false
     }
+    if (!bound && diskHint.hash !== previousHash) prepareVisibleTab()
   })
   $('connect').onclick = run(() => connect())
   $('quick').onclick = openSearch
@@ -1100,9 +1104,8 @@ async function start() {
     sent = -1
     $('recover').hidden = !reason?.includes('dotnet tool restore')
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))
+    if ($('recover').hidden) scheduleConnectionRetry()
   })
-  const preparation = new AbortController()
-  let retryAfter = 0
   prepareOnDemand = (retry = false, force = false) => {
     if (autoConnection || bound || preparation.signal.aborted || $('picker').open) return autoConnection
     if (!force && Date.now() < retryAfter) return
@@ -1111,7 +1114,9 @@ async function start() {
       autoConnection = (async () => {
         let response
         for (let attempt = 0; attempt < 2; attempt++) {
-          if (!(await call('prepare', { ...hint, warm: !retry }, { signal: preparation.signal }))) return
+          const prepared = await call('prepare', { ...hint, warm: !retry, background: !retry }, { signal: preparation.signal })
+          if (prepared?.ambiguous) return 'ambiguous'
+          if (!prepared) return
           if (bound || preparation.signal.aborted || diskHint.hash !== hint.hash) return
           response = await call('autoBind', { hash: hint.hash })
           if (!response?.retry) break
@@ -1130,8 +1135,37 @@ async function start() {
     }
     return autoConnection
   }
+  function scheduleConnectionRetry() {
+    clearTimeout(connectionTimer)
+    connectionTimer = setTimeout(() => ensureConnection(false), 1500)
+  }
+  async function ensureConnection(retryOnMiss) {
+    if (preparation.signal.aborted || document.hidden || !frameVisible || $('picker').open) return
+    if (!bound) {
+      const result = await prepareOnDemand?.()
+      if (retryOnMiss && !bound && diskHint.bytes && result !== 'ambiguous' && !preparation.signal.aborted)
+        scheduleConnectionRetry()
+      return
+    }
+    if ($('connect').hidden || !$('recover').hidden || reconnecting) return
+    const connection = bound
+    reconnecting = true
+    try {
+      sent = -1
+      await sync()
+      if (bound !== connection || preparation.signal.aborted) return
+      $('connect').hidden = true
+      status('')
+      beginLease()
+      diagnostics(0)
+    } catch (error) {
+      if (bound === connection) recover(error)
+    } finally {
+      reconnecting = false
+    }
+  }
   function prepareVisibleTab() {
-    if (!document.hidden) prepareOnDemand()
+    void ensureConnection(true)
   }
   document.addEventListener('visibilitychange', prepareVisibleTab, { signal: preparation.signal })
   window.addEventListener('focus', prepareVisibleTab, { signal: preparation.signal })
@@ -1142,9 +1176,9 @@ async function start() {
     retryAfter = 0
     prepareVisibleTab()
   })
-  prepareVisibleTab()
   const visibility = new IntersectionObserver(([entry]) => {
     frameVisible = entry.isIntersecting
+    if (frameVisible) prepareVisibleTab()
     announceActive()
   })
   visibility.observe(document.documentElement)
@@ -1154,6 +1188,7 @@ async function start() {
     'pagehide',
     () => {
       visibility.disconnect()
+      clearTimeout(connectionTimer)
       preparation.abort()
       bound = null
       lease?.abort()
