@@ -437,3 +437,6 @@ h2 {
 #external-source .cm-scroller { overflow: auto; }
 
 .cs-inlay { color: var(--muted); background: var(--line); font-size: .85em; padding: 0 .25em; border-radius: 3px; user-select: none; }
+
+.cs-reference-count { display: block; font: .85em var(--mono); color: var(--muted); background: transparent; padding: 1px 5px; border: 0; cursor: pointer; }
+.cs-reference-count:hover { color: var(--fg); text-decoration: underline; }

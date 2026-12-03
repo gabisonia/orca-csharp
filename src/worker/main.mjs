@@ -21,7 +21,7 @@ import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
 
 const navigation = new Set(['definition', 'implementation', 'references'])
-const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'inlayHint', 'codeAction', 'documentSymbol', 'formatting'])
+const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'inlayHint', 'referenceCounts', 'codeAction', 'documentSymbol', 'formatting'])
 const toolDir = fileURLToPath(new URL('./server/', import.meta.url))
 let shutdown
 
@@ -207,6 +207,24 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const file = fileURLToPath(uri)
     if (!inside(ws.root, file) || !/\.csx?$/i.test(file)) return null
     return { path: path.relative(ws.root, file), range, ...(item.label ? { label: item.label } : {}) }
+  }
+  async function workspaceLocations(ws, result, signal) {
+    const rows = [result || []]
+      .flat()
+      .map((item) => location(ws, item))
+      .filter(Boolean)
+    const paths = [...new Set(rows.map((row) => row.path))]
+    const safe = new Map()
+    for (let i = 0; i < paths.length; i += 32) {
+      signal?.throwIfAborted()
+      await Promise.all(
+        paths.slice(i, i + 32).map(async (rel) => {
+          const file = await resolveFile(ws.root, rel, /\.csx?$/i).catch(() => null)
+          if (file) safe.set(rel, path.relative(ws.root, file))
+        }),
+      )
+    }
+    return rows.filter((row) => safe.has(row.path)).map((row) => ({ ...row, path: safe.get(row.path) }))
   }
   const register = (name, fn) =>
     orca.panels.handle(name, async (input, { panel, signal }) => {
@@ -612,6 +630,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       throw Error('Retry document synchronization.')
     tab.buffer.chunks.push(text)
     if (!last) return resumed
+    const previousText = tab.text
     tab.text = tab.buffer.chunks.join('')
     tab.buffer = null
     if (revision !== tab.revision && tab.problems?.length) { tab.problems = []; problemsChanged(tab.ws) }
@@ -619,8 +638,35 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     await checkMembership(tab)
     const server = await service(tab)
     await server.sync(tab.uri, tab.text)
+    if (previousText !== tab.text) for (const other of tabs.values()) {
+      if (other.group !== tab.group || !other.referenceCache) continue
+      delete other.referenceCache
+      if (other !== tab) post(other, 'referencesChanged', {})
+    }
     return resumed
   })
+  async function referenceCounts(id, tab, server, range, signal) {
+    if (tab.referenceCache?.server !== server) tab.referenceCache = { server, counts: new Map() }
+    const cache = tab.referenceCache
+    cache.symbols ??= await server.request('codeLens', tab.uri, {}, signal) || []
+    const { start, end } = range
+    const rows = []
+    for (const { range } of cache.symbols) {
+      const pos = range.start
+      if (pos.line < start.line || pos.line > end.line) continue
+      if (tab.referenceCache !== cache || tabs.get(id) !== tab) return null
+      signal?.throwIfAborted()
+      const key = pos.line + ':' + pos.character
+      if (!cache.counts.has(key)) {
+        const refs = await server.request('references', tab.uri, {
+          position: pos, context: { includeDeclaration: false },
+        }, signal)
+        cache.counts.set(key, (await workspaceLocations(tab.ws, refs, signal)).length)
+      }
+      rows.push({ position: pos, count: cache.counts.get(key) })
+    }
+    return tab.referenceCache === cache ? rows : null
+  }
   register('feature', async ({ method, params, revision }, id, signal) => {
     const tab = binding(id)
     if (!methods.has(method)) throw Error('Unknown C# editor action.')
@@ -628,7 +674,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     await checkMembership(tab)
     const server = await service(tab)
     const memberList = method === 'completion' && params.context?.triggerCharacter === '.'
-    let result = memberList
+    let result = method === 'referenceCounts' ? await referenceCounts(id, tab, server, params.range, signal) : memberList
       ? await server.sendRequest('orca/memberCompletion', { ...params, textDocument: { uri: tab.uri } }, signal)
       : await server.request(method, tab.uri, params, signal)
     if (revision !== tab.revision || tabs.get(id) !== tab) return null
@@ -651,22 +697,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (method === 'semanticTokens/range' && result)
       result = { data: result.data, legend: server.tokenLegend }
     if (navigation.has(method)) {
-      const rows = [result || []]
-        .flat()
-        .map((item) => location(tab.ws, item))
-        .filter(Boolean)
-      const paths = [...new Set(rows.map((row) => row.path))]
-      const safe = new Map()
-      for (let i = 0; i < paths.length; i += 32) {
-        signal?.throwIfAborted()
-        await Promise.all(
-          paths.slice(i, i + 32).map(async (rel) => {
-            const file = await resolveFile(tab.ws.root, rel, /\.csx?$/i).catch(() => null)
-            if (file) safe.set(rel, path.relative(tab.ws.root, file))
-          }),
-        )
-      }
-      result = rows.filter((row) => safe.has(row.path)).map((row) => ({ ...row, path: safe.get(row.path) }))
+      result = await workspaceLocations(tab.ws, result, signal)
       if (method === 'definition' && !result.length) {
         const document = await server.sendRequest('orca/externalDefinition', { textDocument: { uri: tab.uri }, position: params.position }, signal)
         if (tabs.get(id) !== tab || tab.revision !== revision) return null

@@ -19,7 +19,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
-  let externalDefinition, implementationReply, targetsReply, completionReply, prepareReply, autoBindReply, semanticReply
+  let referenceReply, countReply, externalDefinition, implementationReply, targetsReply, completionReply, prepareReply, autoBindReply, semanticReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Copy/Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
@@ -58,6 +58,8 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
           if (input.method === 'definition')
             return externalDefinition || [{ path: 'Target.cs', range, preview: files['Target.cs'] }]
           if (input.method === 'implementation') return implementationReply(input.params.position)
+          if (input.method === 'referenceCounts') return countReply?.(input.params.range) || []
+          if (input.method === 'references' && referenceReply) return referenceReply(input.params)
           if (input.method === 'references') throw Error('Request timed out')
           if (input.method === 'semanticTokens/range') return semanticReply?.() ?? null
           if (input.method === 'inlayHint') return [
@@ -315,6 +317,35 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     assert.equal(await caller.locator('.cs-inlay').count(), 1)
     await toggle('Hide inferred types')
     assert.equal(await caller.evaluate(() => window.session.value), files['Caller.cs'])
+  })
+  await t.test('reference counts follow viewport changes and open the callers of a declaration', async () => {
+    const source = Array.from({ length: 3000 }, (_, i) => 'class C' + i + ' {}').join('\n')
+    await caller.evaluate(text => window.replace(text, false), source)
+    let finish, next
+    const requested = new Promise(resolve => { next = resolve })
+    countReply = async () => { next(); return new Promise(resolve => { finish = resolve }) }
+    await caller.getByRole('button', { name: 'C# editor actions' }).click()
+    await caller.getByRole('menuitem', { name: 'Show reference counts' }).click()
+    await requested
+    countReply = range => [{ position: range.start, count: range.start.line > 100 ? 1 : 2 }]
+    await editor.press('End')
+    await editor.press('Space')
+    finish([{ position: { line: 0, character: 6 }, count: 99 }])
+    await editor.press(process.platform === 'darwin' ? 'Meta+End' : 'Control+End')
+    await caller.locator('#editor .cm-scroller').evaluate(el => { el.scrollTop = el.scrollHeight })
+    const button = caller.getByRole('button', { name: '1 reference', exact: true })
+    await button.waitFor()
+    assert.equal(await caller.getByRole('button', { name: '99 references' }).count(), 0)
+    let refParams
+    referenceReply = params => { refParams = params; return [] }
+    await button.click()
+    await caller.locator('#status').filter({ hasText: 'No source references' }).waitFor()
+    assert.equal(refParams.context.includeDeclaration, false)
+    assert.ok(refParams.position.line > 100)
+    await caller.getByRole('button', { name: 'C# editor actions' }).click()
+    await caller.getByRole('menuitem', { name: 'Hide reference counts' }).click()
+    await caller.evaluate(text => window.replace(text, false), files['Caller.cs'])
+    referenceReply = countReply = null
   })
   await t.test('external definitions open at the identifier and leave the caller intact', async () => {
     externalDefinition = [{ path: 'Library · Metadata', source: 'class Marker', range: {

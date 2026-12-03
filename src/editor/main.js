@@ -11,6 +11,7 @@ import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
 import { semanticField, setSemantic, semanticMarks } from './semantic.js'
 import { hintField, setHints, hintWidgets } from './inlay.js'
+import { countField, setCounts, referenceWidgets } from './references.js'
 import { quickOpen } from '../quick-open.js'
 import { fileHint } from '../file-hint.mjs'
 import { peekField, showPeek, closePeek } from './peek.js'
@@ -208,9 +209,35 @@ function toggleHints(kind, name) {
   view.dispatch({ effects: setHints.of(Decoration.none) })
   scheduleHints()
 }
+let showCounts = preference('Reference counts'), countTimer, countRequest, countRange
+function scheduleCounts(invalidate = false) {
+  const { from, to } = view.viewport
+  const range = { start: at(view.state.doc, from), end: at(view.state.doc, to) }
+  const key = JSON.stringify([bound?.path, revision, range])
+  if (!invalidate && key === countRange) return
+  clearTimeout(countTimer)
+  countRequest?.abort()
+  countRange = key
+  if (!bound || !showCounts) return
+  const controller = countRequest = new AbortController()
+  countTimer = setTimeout(async () => {
+    const doc = view.state.doc
+    const rows = await feature('referenceCounts', { range }, controller.signal)
+    if (!rows || controller.signal.aborted || doc !== view.state.doc) return
+    const open = position => findLocations('references', 'References', position, null, true, false).catch(showError)
+    view.dispatch({ effects: setCounts.of(referenceWidgets(doc, rows, open)) })
+  }, 450)
+}
+function toggleCounts() {
+  showCounts = !showCounts
+  rememberPreference('Reference counts', showCounts)
+  view.dispatch({ effects: setCounts.of(Decoration.none) })
+  scheduleCounts(true)
+}
 let semanticTimer, semanticRequest
 function colorViewport() {
   scheduleHints()
+  scheduleCounts()
   clearTimeout(semanticTimer)
   semanticRequest?.abort()
   if (!bound) return
@@ -596,7 +623,7 @@ async function detach() {
   lease?.abort()
   if (syncing) await syncing.catch(() => {})
   await call('close')
-  view.dispatch(setDiagnostics(view.state, []), { effects: [setSemantic.of(Decoration.none), setHints.of(Decoration.none)] })
+  view.dispatch(setDiagnostics(view.state, []), { effects: [setSemantic.of(Decoration.none), setHints.of(Decoration.none), setCounts.of(Decoration.none)] })
   $('crumbs').replaceChildren()
   $('connect').hidden = false
   $('connect').textContent = 'Connect this file'
@@ -645,7 +672,7 @@ function wordRange(state, position) {
   const word = state.wordAt(pos)
   return word ? [word.from, word.to] : [pos, pos]
 }
-async function findLocations(method, label, position, step, peek) {
+async function findLocations(method, label, position, step, peek, includeDeclaration = true) {
   navigationRequest?.abort()
   const request = (navigationRequest = new AbortController())
   const progress = 'Finding ' + label.toLowerCase() + '…'
@@ -654,7 +681,7 @@ async function findLocations(method, label, position, step, peek) {
     method,
     {
       position,
-      ...(method === 'references' ? { context: { includeDeclaration: true } } : {}),
+      ...(method === 'references' ? { context: { includeDeclaration } } : {}),
     },
     request.signal,
   )
@@ -748,6 +775,8 @@ async function quickFix() {
     const last = offset(doc, unused.range.end)
     const wholeLine = row.text.trim() === doc.sliceString(offset(doc, unused.range.start), last).trim()
     const removal = wholeLine ? { start: at(doc, row.from), end: at(doc, Math.min(doc.length, row.to + 1)) } : unused.range
+    const native = fixes.findIndex(fix => /^remove unnecessary usings?$/i.test(fix.label))
+    if (native >= 0) fixes.splice(native, 1)
     fixes.unshift({ label: 'Remove unnecessary using', edits: [{ range: removal, newText: '' }] })
   }
   if (!fixes.length) return status('No Quick Actions available here.')
@@ -875,6 +904,7 @@ function menu(x, y) {
   box.replaceChildren()
   for (const [label, fn] of [
     ...actions,
+    [showCounts ? 'Hide reference counts' : 'Show reference counts', toggleCounts],
     ...hintOptions.map(([kind, name]) => [(hintKinds.has(kind) ? 'Hide ' : 'Show ') + name.toLowerCase(), () => toggleHints(kind, name)]),
     [bound ? 'Change connected file…' : 'Connect this file…', connect],
   ]) {
@@ -947,7 +977,7 @@ async function start() {
         highlightSelectionMatches({ wholeWords: true }),
         wrap.of([]),
         signatureField,
-        semanticField, hintField,
+        semanticField, hintField, countField,
         peekField,
         syntaxHighlighting(colors),
         indentUnit.of('    '),
@@ -1158,11 +1188,12 @@ async function start() {
     if (!bound && diskHint.hash === hash) revealInitial(range)
   })
   onEditorEvent('reveal', (p) => reveal(p.range))
-  onEditorEvent('refresh', () => diagnostics())
+  onEditorEvent('refresh', () => { scheduleCounts(true); diagnostics() })
+  onEditorEvent('referencesChanged', () => scheduleCounts(true))
   onEditorEvent('disconnected', ({ reason }) => {
     if (!bound) return
     semanticRequest?.abort()
-    view.dispatch({ effects: [setSemantic.of(Decoration.none), setHints.of(Decoration.none)] })
+    view.dispatch({ effects: [setSemantic.of(Decoration.none), setHints.of(Decoration.none), setCounts.of(Decoration.none)] })
     sent = -1
     $('recover').hidden = !reason?.includes('dotnet tool restore')
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))

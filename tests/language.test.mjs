@@ -457,6 +457,19 @@ test(
       assert.ok(hints.some(h => h.kind === 2 && h.label.includes('key')))
       assert.ok(!hints.some(h => h.kind === 2 && /index|width|height/.test(h.label)))
     })
+    await t.test('reference counts separate overloads in the requested viewport', async () => {
+      const source = 'class Counter {\n void F(int x) {}\n void F(string x) {}\n void Use() { F(1); F(2); F("x"); }\n}'
+      await sync('caller', source)
+      const rows = await feature('caller', 'referenceCounts', { range: {
+        start: { line: 1, character: 0 }, end: { line: 2, character: 17 },
+      } })
+      assert.deepEqual(rows.map(row => row.count), [2, 1])
+      await sync('caller', source.replace('F(2);', ''))
+      const edited = await feature('caller', 'referenceCounts', { range: {
+        start: { line: 1, character: 0 }, end: { line: 1, character: 10 },
+      } })
+      assert.equal(edited[0].count, 1)
+    })
     await t.test('edited project membership invalidates the connected owner', async () => {
       const project = path.join(root, 'App/App.csproj')
       await writeFile(project, (await readFile(project, 'utf8')).replace('</Project>',

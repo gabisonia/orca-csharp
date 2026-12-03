@@ -62,7 +62,7 @@ Right-click a symbol or open the **•••** menu for editor actions. A single
 
 ## Editing and refactoring
 
-Type a member prefix to filter dot suggestions. Roslyn provides ranking, filter text, and preselection. Complete member lists are reused while you type. A connected file gains semantic colors for namespaces, types, methods, properties, fields, and parameters. In the editor’s **•••** menu, **Show parameter names** and **Show inferred types** independently enable inline hints. Hints appear only in the editor. The outline includes nested types and overloaded signatures from the unsaved buffer.
+Type a member prefix to filter dot suggestions. Roslyn provides ranking, filter text, and preselection. Complete member lists are reused while you type. A connected file gains semantic colors for namespaces, types, methods, properties, fields, and parameters. In the editor’s **•••** menu, **Show parameter names** and **Show inferred types** independently enable inline hints. Hints appear only in the editor. Enable **Show reference counts** to see how many workspace references each visible declaration has. Click a count to inspect its callers. The outline includes nested types and overloaded signatures from the unsaved buffer.
 
 Use **Quick Fix** on an unresolved type to choose a namespace or on an unused import to remove it. Quick Fix also offers Roslyn actions for the caret or selected members, including implementing an interface, generating a constructor, and adding an applicable await. Undo applies to the whole fix. **Rename Symbol** previews affected files and line numbers. Applying it edits connected buffers and saves changes to affected closed files. A read-only file or a change since preview requires a fresh preview.
 
