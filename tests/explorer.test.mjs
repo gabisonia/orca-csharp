@@ -94,7 +94,14 @@ test(
       server,
     )
     t.after(stop)
+    let failProjectLoad
     await page.exposeBinding('request', async ({ frame }, name, data) => {
+      if (name === 'projectFiles' && failProjectLoad) {
+        const blocked = failProjectLoad
+        failProjectLoad = null
+        await blocked
+        return { error: 'Project evaluation failed' }
+      }
       // Exercise typing into a fresh tab before background preparation connects it.
       if (frame.name() === 'App/Caller.cs' && name === 'prepare' && data.warm) return { value: null }
       assert.deepEqual(data, JSON.parse(JSON.stringify(data)), 'Orca requires JSON-safe request inputs')
@@ -192,8 +199,16 @@ test(
     }
 
     assert.ok(await panel.getByRole('button', { name: 'Reveal Active File' }).isDisabled())
+    let finishProjectLoad
+    failProjectLoad = new Promise(resolve => { finishProjectLoad = resolve })
     await item('App').focus()
     await item('App').press('ArrowRight')
+    await panel.locator('[aria-label="App"][aria-busy="true"]').waitFor()
+    finishProjectLoad()
+    const retry = panel.getByRole('button', { name: 'Retry loading App' })
+    await retry.waitFor()
+    assert.equal(await retry.getAttribute('title'), 'Project evaluation failed')
+    await retry.click()
     await item('Caller.cs').waitFor()
     await item('App').press('ArrowRight')
     await item('Caller.cs').press('Enter')

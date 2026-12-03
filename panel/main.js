@@ -136,6 +136,29 @@ function render(focus = tree.contains(document.activeElement)) {
       label.textContent = row.label
       el.title = row.path || row.label
       el.append(arrow, icon, label)
+      const projectState = row.kind === 'project' && state.expanded.has(row.key) && files.get(row.path)
+      if (projectState?.pending) {
+        el.setAttribute('aria-busy', 'true')
+        const spinner = document.createElement('span')
+        spinner.className = 'spinner'
+        spinner.setAttribute('aria-hidden', 'true')
+        el.append(spinner)
+      }
+      if (projectState?.error) {
+        const retry = document.createElement('button')
+        retry.className = 'retry'
+        retry.textContent = 'Retry'
+        retry.setAttribute('aria-label', 'Retry loading ' + row.label)
+        el.title = retry.title = projectState.error
+        retry.onclick = event => {
+          event.stopPropagation()
+          el.focus()
+          files.delete(row.path)
+          loadProject(row.path)
+        }
+        retry.onkeydown = event => event.stopPropagation()
+        el.append(retry)
+      }
       el.onfocus = () => {
         if (state.selected !== row.key) remember({ selected: row.key })
         state.selected = row.key
@@ -193,6 +216,7 @@ function loadProject(project) {
   const entry = {}
   files.set(project, entry)
   entry.pending = readProject(project)
+  render()
   return entry.pending
 }
 async function readProject(project) {
@@ -209,8 +233,9 @@ async function readProject(project) {
     cache.set(project, { items })
     render()
   } catch (error) {
-    cache.delete(project)
-    if (current === generation) message.textContent = error.message
+    if (current !== generation) return
+    cache.set(project, { error: error.message })
+    render()
   }
 }
 async function activate(row) {

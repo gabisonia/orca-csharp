@@ -113,6 +113,26 @@
         stroke-linecap: round;
         stroke-linejoin: round;
       }
+      .spinner {
+        flex: none;
+        width: 10px;
+        height: 10px;
+        margin-left: auto;
+        border: 1.5px solid var(--border);
+        border-top-color: currentColor;
+        border-radius: 50%;
+        animation: spin .8s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) {
+        .spinner { animation: none; }
+      }
+      .retry {
+        margin-left: auto;
+        color: inherit;
+        text-decoration: underline;
+        font-size: 11px;
+      }
       #message:empty {
         display: none;
       }
