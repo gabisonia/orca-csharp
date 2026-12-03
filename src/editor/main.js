@@ -35,7 +35,7 @@ const run =
       .catch(showError)
 async function call(name, input = {}, options) {
   const reply = await orca.plugin.request(name, input, { timeoutMs: 120000, ...options })
-  if (reply.error) throw Error(reply.error)
+  if (reply.error) throw Object.assign(Error(reply.error), { code: reply.code })
   return reply.value
 }
 const at = (doc, pos) => {
@@ -111,13 +111,21 @@ async function sync() {
       const current = revision
       const text = view.state.doc.toString()
       const size = 24000
-      for (let i = 0; i < Math.max(1, text.length); i += size)
-        await call('sync', {
+      for (let i = 0; i < Math.max(1, text.length); i += size) {
+        const resumed = await call('sync', {
+          ...(i === 0 && bound.workspaceId ? { connection: bound } : {}),
           revision: current,
           text: text.slice(i, i + size),
           part: i / size,
           last: i + size >= text.length,
         })
+        if (resumed && bound?.workspaceId === resumed.workspaceId && bound.path === resumed.path) {
+          setScope(resumed, resumed.path, resumed.target)
+          beginLease()
+          announceActive()
+          status('')
+        }
+      }
       sent = current
     }
   })()
@@ -133,11 +141,10 @@ function recover(error) {
   $('connect').hidden = false
   $('connect').textContent = 'Reconnect'
 }
-async function feature(method, params = {}, signal) {
+async function feature(method, params = {}, signal, retry = true) {
   if (!bound) return null
-  const current = revision
+  const current = revision, binding = bound
   try {
-    const binding = bound
     await sync()
     if (binding !== bound || revision !== current) return null
     const result = await call('feature', { method, params, revision: current }, { signal })
@@ -155,7 +162,12 @@ async function feature(method, params = {}, signal) {
     }
     return JSON.parse(json)
   } catch (e) {
-    if (!signal?.aborted) showError(e)
+    if (signal?.aborted) return null
+    if (retry && e.code === 'unbound' && binding === bound && binding.workspaceId && current === revision) {
+      sent = -1
+      return feature(method, params, signal, false)
+    }
+    showError(e)
     return null
   }
 }
@@ -247,10 +259,9 @@ async function complete(ctx) {
     view.state.selection.main.head === ctx.pos
   if (!bound) {
     if (!member && !ctx.explicit) return null
-    prepareOnDemand()
-    await autoConnection
+    if (autoConnection) await autoConnection
     if (!current()) return null
-    if (!bound && !$('picker').open) await prepareOnDemand(true)
+    if (!bound && !$('picker').open) await prepareOnDemand(true, ctx.explicit)
     if (!current()) return null
     if (!bound) {
       status('Connect this file to its C# project for IntelliSense.')
@@ -406,8 +417,10 @@ function picker(title, rows, choose, search) {
 }
 let autoConnection, prepareOnDemand
 function setScope(response, path, target) {
-  if (bound?.path === path) bound.target = target
-  else bound = { path, target }
+  const workspaceId = response.workspaceId ?? bound?.workspaceId
+  if (bound?.path !== path || bound.workspaceId !== workspaceId) bound = { path, workspaceId }
+  bound.target = target
+  if (response.project) bound.project = response.project
   $('recover').hidden = true
   $('connect').hidden = true
   const project =
@@ -523,6 +536,9 @@ async function connect(afterBind, command) {
       step?.finish()
       reveal(response.range)
       view.focus()
+      const { head, empty } = view.state.selection.main
+      if (!response.range && empty && head && view.state.doc.sliceString(head - 1, head) === '.')
+        startCompletion(view)
       diagnostics(0)
     }
   }
@@ -556,7 +572,10 @@ function beginLease() {
       try {
         await call('lease', {}, { signal: controller.signal, timeoutMs: 55000 })
       } catch (e) {
-        if (!controller.signal.aborted && bound) showError(e)
+        if (!controller.signal.aborted && bound) {
+          if (e.code === 'unbound') sent = -1
+          else showError(e)
+        }
         break
       }
     }
@@ -1083,11 +1102,10 @@ async function start() {
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))
   })
   const preparation = new AbortController()
-  let completionRetryHash
-  prepareOnDemand = (retry = false) => {
-    if (autoConnection && (!retry || completionRetryHash === diskHint.hash)) return autoConnection
-    if (retry) completionRetryHash = diskHint.hash
-    document.removeEventListener('visibilitychange', prepareVisibleTab)
+  let retryAfter = 0
+  prepareOnDemand = (retry = false, force = false) => {
+    if (autoConnection || bound || preparation.signal.aborted || $('picker').open) return autoConnection
+    if (!force && Date.now() < retryAfter) return
     if (!bound && diskHint.bytes) {
       const hint = diskHint
       autoConnection = (async () => {
@@ -1105,6 +1123,9 @@ async function start() {
         diagnostics()
       })().catch((error) => {
         if (!preparation.signal.aborted) showError(error)
+      }).finally(() => {
+        autoConnection = null
+        if (!bound && retry) retryAfter = Date.now() + 2000
       })
     }
     return autoConnection
@@ -1113,6 +1134,14 @@ async function start() {
     if (!document.hidden) prepareOnDemand()
   }
   document.addEventListener('visibilitychange', prepareVisibleTab, { signal: preparation.signal })
+  window.addEventListener('focus', prepareVisibleTab, { signal: preparation.signal })
+  let lastWorkspace
+  orca.on?.('workspace.changed', ({ context }) => {
+    if (lastWorkspace === context?.workspaceId) return
+    lastWorkspace = context?.workspaceId
+    retryAfter = 0
+    prepareVisibleTab()
+  })
   prepareVisibleTab()
   const visibility = new IntersectionObserver(([entry]) => {
     frameVisible = entry.isIntersecting

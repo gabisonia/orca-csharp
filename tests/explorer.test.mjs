@@ -332,6 +332,22 @@ test(
       assert.equal(await callerTab.locator('.cm-tooltip-autocomplete').count(), 0)
       await restoreCaller()
     })
+    await t.test('a connected tab restores its unsaved receiver after the worker forgets the binding', async () => {
+      const draft = 'class Draft { public int UnsavedProperty { get; set; }\n' +
+        '  void Read(Draft document) { document } }'
+      const position = { line: 1, character: draft.split('\n')[1].lastIndexOf('document') + 8 }
+      await callerTab.evaluate(({ draft, position }) => {
+        window.replaceText(draft)
+        window.events.reveal({ range: { start: position, end: position } })
+      }, { draft, position })
+      // Drop the worker-side binding, as happens after the host reaps an idle worker.
+      await callerTab.evaluate(() => window.request('close', {}))
+      await page.keyboard.type('.')
+      await callerTab.getByRole('option', { name: /UnsavedProperty/ }).click()
+      assert.match(await callerTab.locator('.cm-content').innerText(), /document\.UnsavedProperty/)
+      assert.equal(await readFile(path.join(root, 'App/Caller.cs'), 'utf8'), code)
+      await restoreCaller()
+    })
     await t.test('indented member access completes on the selected line before a return', async () => {
       const source = [
         'class Note { public string Content { get; set; } }',

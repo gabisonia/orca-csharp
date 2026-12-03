@@ -51,10 +51,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   let stopped = false
   const key = (...parts) => JSON.stringify(parts)
   const post = (tab, event, data) => orca.panels.post(event, data, { panel: tab.id })
-  async function workspace() {
-    const current = await orca.host.call('workspace.readContext')
+  async function workspace(workspaceId) {
+    const id = workspaceId ?? (await orca.host.call('workspace.readContext'))?.workspaceId
     const { workspaces } = await orca.host.call('workspace.list')
-    const ws = workspaces.find((w) => w.id === current?.workspaceId)
+    const ws = workspaces.find((w) => w.id === id)
     if (!ws || (ws.hostId && ws.hostId !== 'local'))
       throw Error('Open a local Orca workspace to connect Roslyn.')
     return { id: ws.id, name: ws.name, root: await realpath(ws.path) }
@@ -158,7 +158,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       try {
         return { value: (await fn(input || {}, panel.id, signal)) ?? null }
       } catch (e) {
-        return { error: e.message || String(e) }
+        return { error: e.message || String(e), ...(e.code === 'unbound' ? { code: e.code } : {}) }
       }
     })
   const stopTasks = projectTasks({ register, workspace, explorers, indexFor, openFile, onRestore(ws) {
@@ -405,7 +405,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   }
   function binding(id) {
     const tab = tabs.get(id)
-    if (!tab) throw Error('Reconnect this file to its workspace.')
+    if (!tab) throw Object.assign(Error('Reconnect this file to its workspace.'), { code: 'unbound' })
     return tab
   }
   async function checkMembership(tab) {
@@ -447,14 +447,29 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     else activeEditors.delete(tab.ws.id)
     notifyExplorer(tab.ws)
   })
-  register('sync', async ({ revision, text, part, last }, id) => {
+  register('sync', async ({ revision, text, part, last, connection }, id, signal) => {
+    let resumed
+    if (!tabs.has(id) && part === 0 && connection?.workspaceId) {
+      // The editor outlives an idle worker and retains the path it already verified.
+      const ws = await workspace(connection.workspaceId)
+      const file = await resolveFile(ws.root, connection.path, /\.cs$/i)
+      const index = await indexFor(ws).read()
+      const options = { toolDir: serverDir, target: connection.target, signal }
+      const previous = index.projects.includes(connection.project)
+        ? await findProjectTarget(ws.root, index, connection.path, { ...options, project: connection.project })
+        : null
+      const owner = previous ?? await findProjectTarget(ws.root, index, connection.path, options)
+      signal?.throwIfAborted()
+      if (!owner) throw Error('No C# project contains ' + connection.path)
+      resumed = await bind(id, owner.target, { ws, file, owner })
+    }
     const tab = binding(id)
     if (revision < tab.revision) return
     if (part === 0) tab.buffer = { revision, chunks: [] }
     if (tab.buffer?.revision !== revision || part !== tab.buffer.chunks.length)
       throw Error('Retry document synchronization.')
     tab.buffer.chunks.push(text)
-    if (!last) return
+    if (!last) return resumed
     tab.text = tab.buffer.chunks.join('')
     tab.buffer = null
     if (revision !== tab.revision && tab.problems?.length) { tab.problems = []; problemsChanged(tab.ws) }
@@ -462,6 +477,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     await checkMembership(tab)
     const server = await service(tab)
     await server.sync(tab.uri, tab.text)
+    return resumed
   })
   register('feature', async ({ method, params, revision }, id, signal) => {
     const tab = binding(id)

@@ -184,6 +184,28 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
       prepareReply = autoBindReply = completionReply = undefined
     }
   })
+  await t.test('completion retries when the workspace becomes available after an initial miss', async () => {
+    const file = 'Deferred.cs'
+    files[file] = 'class Draft { void M(string document) { document } }'
+    let available = false
+    prepareReply = () => available
+    autoBindReply = () => ({ path: file, workspaceId: 'fixture', target: 'Greetings.slnx' })
+    completionReply = () => ({ items: [{ label: 'Trim' }], isIncomplete: false })
+    const page = await tab(file)
+    try {
+      const start = { line: 0, character: files[file].lastIndexOf('document') + 8 }
+      await page.evaluate(start => window.events.reveal({ range: { start, end: start } }), start)
+      await page.locator('.cm-content').press('.')
+      await page.getByText('Connect this file to its C# project for IntelliSense.').waitFor()
+      available = true
+      await page.locator('.cm-content').press('Control+Space')
+      await page.getByRole('option', { name: /Trim/ }).click()
+      assert.match(await page.locator('.cm-content').innerText(), /document\.Trim/)
+    } finally {
+      await page.close()
+      prepareReply = autoBindReply = completionReply = undefined
+    }
+  })
   await t.test('ranked dot completion filters locally and incomplete lists re-query', async () => {
     const source = 'class C { void M() { service } }'
     const pos = source.indexOf('service') + 7
