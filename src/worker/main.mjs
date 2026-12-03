@@ -17,6 +17,7 @@ import {
 import { workspaceIndex, searchFiles } from './search.mjs'
 import { projectAuthoring } from './authoring.mjs'
 import { packageManagement } from './packages.mjs'
+import { managedDebugging } from './debugging.mjs'
 import { projectTasks } from './tasks.mjs'
 import { renameService } from './rename.mjs'
 import { Roslyn } from './roslyn.mjs'
@@ -244,7 +245,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     })
   packageManagement({ register, workspace, explorers, indexFor })
   projectAuthoring({ register, workspace, explorers, indexFor, openFile })
+  const startups = new Map()
+  const stopDebugger = managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups })
   const stopTasks = projectTasks({
+    startups,
     register, workspace, explorers, indexFor, openFile,
     onRestoreStart: ws => indexFor(ws).beginRestore(),
     onRestore: (ws, target) => { if (!stopped) indexFor(ws).endRestore(target) },
@@ -922,6 +926,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   return () => {
     stopped = true
     stopTasks()
+    stopDebugger()
     for (const task of preparing.values()) task.abort()
     for (const cache of indexes.values()) cache.close()
     for (const server of servers.values()) {

@@ -11,6 +11,7 @@ import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
 import { semanticField, setSemantic, semanticMarks } from './semantic.js'
 import { hintField, setHints, hintWidgets } from './inlay.js'
+import { debugGutter, renderDebugger } from './debug.js'
 import { countField, setCounts, referenceWidgets } from './references.js'
 import { quickOpen } from '../quick-open.js'
 import { fileHint } from '../file-hint.mjs'
@@ -514,6 +515,8 @@ async function attach(response, path, target) {
   sent = -1
   try {
     await sync()
+    const scope = bound
+    call('debugStatus').then(model => { if (bound === scope) renderDebugger(view, model, run(debugCommand)) }).catch(() => {})
     return true
   } catch (error) {
     recover(error)
@@ -881,6 +884,14 @@ function openSearch() {
     return call(name, input, options)
   })
 }
+async function debugCommand(command, frame) {
+  if (!bound) return connect(() => debugCommand(command, frame), 'Debug')
+  await call('debugCommand', { command, frame }, { timeoutMs: 120000 })
+}
+async function toggleBreakpoint(line) {
+  if (!bound) return connect(() => toggleBreakpoint(line), 'Toggle Breakpoint')
+  renderDebugger(view, await call('toggleBreakpoint', { line }), run(debugCommand))
+}
 const actions = [
   ['Go to Definition', () => navigate('definition', 'Definitions')],
   ['Go to Implementation', () => navigate('implementation', 'Implementations')],
@@ -892,6 +903,8 @@ const actions = [
   ['Rename Symbol…', renameSymbol],
   ['Quick Fix…', quickFix],
   ['Format Document', format],
+  ['Start or Continue Debugging', () => debugCommand('start')],
+  ['Toggle Breakpoint', () => toggleBreakpoint(view.state.doc.lineAt(view.state.selection.main.head).number)],
   ['Toggle Line Comment', () => !session.readOnly && toggleLineComment(view)],
   ['Toggle Block Comment', () => !session.readOnly && toggleBlockComment(view)],
 ]
@@ -977,7 +990,7 @@ async function start() {
         highlightSelectionMatches({ wholeWords: true }),
         wrap.of([]),
         signatureField,
-        semanticField, hintField, countField,
+        semanticField, hintField, countField, debugGutter(run(toggleBreakpoint)),
         peekField,
         syntaxHighlighting(colors),
         indentUnit.of('    '),
@@ -1002,6 +1015,11 @@ async function start() {
             shortcut('Mod-Shift-o', fileOutline),
             shortcut('F2', renameSymbol),
             shortcut('Mod-.', quickFix),
+            shortcut('F5', () => debugCommand('start')),
+            shortcut('F9', () => toggleBreakpoint(view.state.doc.lineAt(view.state.selection.main.head).number)),
+            shortcut('F10', () => debugCommand('next')),
+            shortcut('F11', () => debugCommand('stepIn')),
+            shortcut('Shift-F11', () => debugCommand('stepOut')),
             shortcut('F12', actions[0][1]),
             shortcut('Mod-F12', actions[1][1]),
             shortcut('Shift-F12', actions[2][1]),
@@ -1188,6 +1206,7 @@ async function start() {
     if (!bound && diskHint.hash === hash) revealInitial(range)
   })
   onEditorEvent('reveal', (p) => reveal(p.range))
+  onEditorEvent('debugState', (model) => renderDebugger(view, model, run(debugCommand)))
   onEditorEvent('refresh', () => { scheduleCounts(true); diagnostics() })
   onEditorEvent('referencesChanged', () => scheduleCounts(true))
   onEditorEvent('disconnected', ({ reason }) => {

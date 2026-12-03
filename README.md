@@ -75,6 +75,12 @@ Use **Quick Fix** on an unresolved type to choose a namespace or on an unused im
 - Choose **More… → Set startup project…** on an executable project, select a launch profile, and run it. The Run button in the Explorer toolbar reuses the saved selection for that workspace. **Stop** ends the process.
 - In **Test Explorer**, select a VSTest-compatible project and choose **Discover tests**. Click a test to run it, or use **Run project tests**. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
 
+## Managed debugging
+
+Install [NetCoreDbg](https://github.com/Samsung/netcoredbg/releases) for your operating system and architecture. Put its executable on the Orca worker’s PATH, set `ORCA_NETCOREDBG` to its absolute path, or extract its directory to `~/.local/share/orca-csharp/netcoredbg`.
+
+In a connected C# file, click the breakpoint gutter or press F9 on an executable line. F5 builds and launches the startup project in Debug. When Orca stops, select a stack frame to inspect its locals. F10 steps over, F11 steps into, Shift+F11 steps out, and F5 continues. A hollow breakpoint shows its binding status on hover. Use **Stop** or **Restart** in the debugger controls.
+
 ## Development
 
 After installing the dependencies and restoring the language server, run the following from the repository root.

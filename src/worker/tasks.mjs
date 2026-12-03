@@ -23,7 +23,7 @@ function terminate(child) {
     timer.unref()
   }
 }
-export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore }) {
+export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore, startups = new Map() }) {
   const runs = new Map()
   const discoveries = new Map()
   register('launchProfiles', async ({ workspaceId, target }) => {
@@ -54,6 +54,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     if (action === 'run') {
       const profiles = await launchSettings(ws.root, target)
       if (profile && !Object.hasOwn(profiles, profile)) throw Error('Select an available launch profile.')
+      startups.set(ws.id, { target, profile })
     }
     const args = action === 'run' ? ['run', '--project', file, ...(profile ? ['--launch-profile', profile] : ['--no-launch-profile'])] :
       action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
