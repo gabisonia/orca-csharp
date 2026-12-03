@@ -16,7 +16,9 @@ function terminate(child) {
   } else {
     try { process.kill(-child.pid, 'SIGTERM') } catch {}
     const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL') } catch {} }, 1500)
-    child.once('close', () => clearTimeout(timer))
+    child.once('close', () => {
+      try { process.kill(-child.pid, 0) } catch { clearTimeout(timer) }
+    })
     timer.unref()
   }
 }
@@ -37,12 +39,15 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       snapshot?.projects.includes(target) || snapshot?.layouts.has(target)
     if (ws.id !== workspaceId || !allowed)
       throw Error('Select a project or solution in this workspace.')
-    if (!testing && !['restore', 'build'].includes(action)) throw Error('Unknown project command.')
+    if (!testing && !['restore', 'build', 'clean', 'rebuild', 'watch'].includes(action)) throw Error('Unknown project command.')
     const file = await resolveFile(ws.root, target, /\.(csproj|slnx?)$/i)
     if (runs.get(id)?.state === 'running') throw Error('A command is already running.')
     const key = JSON.stringify([ws.id, target])
     if (test && !discoveries.get(key)?.has(test)) throw Error('Discover this test before running it.')
-    const args = [testing ? 'test' : action, file, '--nologo']
+    if (action === 'watch' && !target.endsWith('.csproj')) throw Error('Select a project to watch.')
+    const args = action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
+      [testing ? 'test' : action === 'rebuild' ? 'build' : action, file, '--nologo']
+    if (action === 'rebuild') args.push('-t:Rebuild')
     if (action === 'discover') args.push('--list-tests')
     let directory
     if (action === 'test') {
@@ -58,7 +63,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     runs.set(id, run)
     const child = run.child = spawn(dotnet(), args, {
       cwd: ws.root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
-      env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US' },
+      env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1' },
     })
     if (action === 'restore') onRestoreStart(ws)
     const seen = new Set()
@@ -70,7 +75,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
         else if (line.trim()) listing = false
         return
       }
-      if (action !== 'build') return
+      if (!['build', 'rebuild', 'watch', 'clean'].includes(action)) return
       const match = line.match(/^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\)\s*:\s*(error|warning)\s+([\w-]+)\s*:\s*(.*?)(?:\s+\[[^\]]+\])?$/i)
       if (!match) return
       const [, file, row, column, severity, code, message] = match

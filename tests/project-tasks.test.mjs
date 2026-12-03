@@ -54,6 +54,27 @@ test('restore, build, cancellation, test discovery and filtered TRX results in a
   await cancel('build')
   const built = await finish('build', { target: 'Suite.slnx' })
   assert.equal(built.state, 'passed', built.output)
+  for (const action of ['clean', 'rebuild']) {
+    const result = await finish(action, { target: 'Suite.slnx' })
+    assert.equal(result.state, 'passed', result.output)
+  }
+  const watched = await start('watch')
+  try {
+    async function waitForOutput(pattern) {
+      for (let i = 0; i < 160; i++) {
+        const status = await call('taskStatus', watched)
+        assert.equal(status.state, 'running', status.output)
+        if (pattern.test(status.output)) return
+        await delay(100)
+      }
+      assert.fail((await call('taskStatus', watched)).output)
+    }
+    await waitForOutput(/waiting for .*change/i)
+    await writeFile(path.join(root, 'Checks.cs'), code.replace('void Works() {}', 'int Works() => "bad";'))
+    await waitForOutput(/CS0029/)
+  } finally { await call('cancelTask', watched) }
+  while ((await call('taskStatus', watched)).state === 'running') await delay(50)
+  await writeFile(path.join(root, 'Checks.cs'), code)
   const discovered = await finish('discover')
   assert.equal(discovered.state, 'passed', discovered.output)
   assert.deepEqual((await call('testRows', { token: discovered.token })).map(t => t.name).sort(),
