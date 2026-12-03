@@ -446,6 +446,17 @@ test(
         if (title.source.includes('constructor')) assert.match(changed, /Demo\(int count, string label\)/)
       }
     })
+    await t.test('inlay hints reflect the selected overload and skip named arguments', async () => {
+      const source = 'class C { int Map(int width, int height) => 0; int Map(string key, int index) => 1; ' +
+        'void Run() { var result = Map("abc", index: 4); } }'
+      await sync('caller', source)
+      const hints = await feature('caller', 'inlayHint', { range: {
+        start: { line: 0, character: 0 }, end: { line: 0, character: source.length },
+      } })
+      assert.ok(hints.some(h => h.kind === 1 && h.label.includes('int')))
+      assert.ok(hints.some(h => h.kind === 2 && h.label.includes('key')))
+      assert.ok(!hints.some(h => h.kind === 2 && /index|width|height/.test(h.label)))
+    })
     await t.test('edited project membership invalidates the connected owner', async () => {
       const project = path.join(root, 'App/App.csproj')
       await writeFile(project, (await readFile(project, 'utf8')).replace('</Project>',

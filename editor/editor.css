@@ -435,3 +435,5 @@ h2 {
 #external-definition header { display: flex; justify-content: space-between; align-items: center; }
 #external-source .cm-editor { max-height: 65vh; }
 #external-source .cm-scroller { overflow: auto; }
+
+.cs-inlay { color: var(--muted); background: var(--line); font-size: .85em; padding: 0 .25em; border-radius: 3px; user-select: none; }

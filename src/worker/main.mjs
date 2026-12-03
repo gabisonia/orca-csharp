@@ -21,7 +21,7 @@ import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
 
 const navigation = new Set(['definition', 'implementation', 'references'])
-const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'codeAction', 'documentSymbol', 'formatting'])
+const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'inlayHint', 'codeAction', 'documentSymbol', 'formatting'])
 const toolDir = fileURLToPath(new URL('./server/', import.meta.url))
 let shutdown
 

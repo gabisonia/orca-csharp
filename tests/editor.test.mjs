@@ -60,6 +60,10 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
           if (input.method === 'implementation') return implementationReply(input.params.position)
           if (input.method === 'references') throw Error('Request timed out')
           if (input.method === 'semanticTokens/range') return semanticReply?.() ?? null
+          if (input.method === 'inlayHint') return [
+            { kind: 1, label: ': int', position: { line: 0, character: 10 } },
+            { kind: 2, label: 'count:', position: { line: 0, character: 16 } },
+          ]
           if (input.method === 'diagnostic') return { items: [] }
           return null
         case 'open': {
@@ -296,6 +300,22 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   await target.locator('.cm-content').press('Home')
   await editor.press('F12')
   await target.waitForFunction(() => getSelection().toString() === 'Value')
+  await t.test('inlay hints can be toggled independently without editing the buffer', async () => {
+    const toggle = async label => {
+      await caller.getByRole('button', { name: 'C# editor actions' }).click()
+      await caller.getByRole('menuitem', { name: label }).click()
+    }
+    await toggle('Show parameter names')
+    await caller.locator('.cs-inlay').filter({ hasText: 'count:' }).waitFor()
+    assert.equal(await caller.locator('.cs-inlay').count(), 1)
+    await toggle('Show inferred types')
+    await caller.locator('.cs-inlay').filter({ hasText: ': int' }).waitFor()
+    await toggle('Hide parameter names')
+    await caller.locator('.cs-inlay').filter({ hasText: ': int' }).waitFor()
+    assert.equal(await caller.locator('.cs-inlay').count(), 1)
+    await toggle('Hide inferred types')
+    assert.equal(await caller.evaluate(() => window.session.value), files['Caller.cs'])
+  })
   await t.test('external definitions open at the identifier and leave the caller intact', async () => {
     externalDefinition = [{ path: 'Library · Metadata', source: 'class Marker', range: {
       start: { line: 0, character: 6 }, end: { line: 0, character: 12 },

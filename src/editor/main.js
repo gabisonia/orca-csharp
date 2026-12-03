@@ -10,6 +10,7 @@ import { tags } from '@lezer/highlight'
 import { csharpLanguage } from '@codincod/codemirror-lang-csharp'
 
 import { semanticField, setSemantic, semanticMarks } from './semantic.js'
+import { hintField, setHints, hintWidgets } from './inlay.js'
 import { quickOpen } from '../quick-open.js'
 import { fileHint } from '../file-hint.mjs'
 import { peekField, showPeek, closePeek } from './peek.js'
@@ -177,8 +178,39 @@ async function feature(method, params = {}, signal, retry = true) {
     return null
   }
 }
+const hintKinds = new Set()
+function preference(name) {
+  try { return localStorage.getItem('csharp.' + name) === 'true' } catch { return false }
+}
+function rememberPreference(name, enabled) {
+  try { localStorage.setItem('csharp.' + name, String(enabled)) } catch {}
+}
+const hintOptions = [[2, 'Parameter names'], [1, 'Inferred types']]
+for (const [kind, name] of hintOptions) if (preference(name)) hintKinds.add(kind)
+let hintTimer, hintRequest
+function scheduleHints() {
+  clearTimeout(hintTimer)
+  hintRequest?.abort()
+  if (!bound || !hintKinds.size) return
+  const controller = hintRequest = new AbortController()
+  hintTimer = setTimeout(async () => {
+    const doc = view.state.doc
+    const range = { start: at(doc, view.viewport.from), end: at(doc, view.viewport.to) }
+    const rows = await feature('inlayHint', { range }, controller.signal)
+    if (rows && !controller.signal.aborted && doc === view.state.doc)
+      view.dispatch({ effects: setHints.of(hintWidgets(rows, hintKinds, pos => offset(doc, pos))) })
+  }, 250)
+}
+function toggleHints(kind, name) {
+  if (hintKinds.has(kind)) hintKinds.delete(kind)
+  else hintKinds.add(kind)
+  rememberPreference(name, hintKinds.has(kind))
+  view.dispatch({ effects: setHints.of(Decoration.none) })
+  scheduleHints()
+}
 let semanticTimer, semanticRequest
 function colorViewport() {
+  scheduleHints()
   clearTimeout(semanticTimer)
   semanticRequest?.abort()
   if (!bound) return
@@ -564,7 +596,7 @@ async function detach() {
   lease?.abort()
   if (syncing) await syncing.catch(() => {})
   await call('close')
-  view.dispatch(setDiagnostics(view.state, []), { effects: setSemantic.of(Decoration.none) })
+  view.dispatch(setDiagnostics(view.state, []), { effects: [setSemantic.of(Decoration.none), setHints.of(Decoration.none)] })
   $('crumbs').replaceChildren()
   $('connect').hidden = false
   $('connect').textContent = 'Connect this file'
@@ -843,6 +875,7 @@ function menu(x, y) {
   box.replaceChildren()
   for (const [label, fn] of [
     ...actions,
+    ...hintOptions.map(([kind, name]) => [(hintKinds.has(kind) ? 'Hide ' : 'Show ') + name.toLowerCase(), () => toggleHints(kind, name)]),
     [bound ? 'Change connected file…' : 'Connect this file…', connect],
   ]) {
     const button = document.createElement('button')
@@ -914,7 +947,7 @@ async function start() {
         highlightSelectionMatches({ wholeWords: true }),
         wrap.of([]),
         signatureField,
-        semanticField,
+        semanticField, hintField,
         peekField,
         syntaxHighlighting(colors),
         indentUnit.of('    '),
@@ -1129,7 +1162,7 @@ async function start() {
   onEditorEvent('disconnected', ({ reason }) => {
     if (!bound) return
     semanticRequest?.abort()
-    view.dispatch({ effects: setSemantic.of(Decoration.none) })
+    view.dispatch({ effects: [setSemantic.of(Decoration.none), setHints.of(Decoration.none)] })
     sent = -1
     $('recover').hidden = !reason?.includes('dotnet tool restore')
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))
