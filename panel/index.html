@@ -180,6 +180,7 @@
     </svg>
     <header>
       <h1 aria-label="Solution Explorer"><span class="qualifier">Solution </span>Explorer</h1>
+      <button id="run-startup" aria-label="Run startup project" title="Run startup project">▷</button>
       <button id="add-item" aria-label="Add project or file" title="Add project or file" disabled>+</button>
       <button id="quick" aria-label="Quick Open" title="Quick Open"><i class="search-icon"></i></button>
       <button id="reveal" title="Reveal Active File" aria-label="Reveal Active File" disabled>
@@ -196,6 +197,12 @@
     <section class="task-output" id="task-output" hidden aria-label="Project command output">
       <h2 aria-live="polite"></h2><button hidden>Cancel</button><div></div><pre></pre>
     </section>
+    <dialog id="startup-dialog" aria-label="Startup project">
+      <form><h2>Startup project</h2><label>Project<select id="startup-project"></select></label>
+        <label>Launch profile<select id="launch-profile"></select></label><p role="status"></p>
+        <button type="button" id="cancel-startup">Cancel</button><button type="submit">Run</button>
+      </form>
+    </dialog>
     <dialog id="package-dialog" aria-label="Manage NuGet packages">
       <h2>NuGet packages</h2><fieldset><form><label>Search configured sources<input required type="search"></label><button>Search</button></form>
       <label>Package<select id="package-list"></select></label><label>Version<select id="package-version"></select></label>

@@ -2,6 +2,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { launchSettings } from './launch.mjs'
 import { testResults } from './test-results.mjs'
 import { createInterface } from 'node:readline'
 import { spawn } from 'node:child_process'
@@ -25,27 +26,37 @@ function terminate(child) {
 export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore }) {
   const runs = new Map()
   const discoveries = new Map()
+  register('launchProfiles', async ({ workspaceId, target }) => {
+    const ws = await workspace()
+    if (ws.id !== workspaceId || !(await indexFor(ws).read()).projects.includes(target)) throw Error('Select a workspace project.')
+    return Object.keys(await launchSettings(ws.root, target))
+  })
   register('testProjects', async () => {
     const ws = await workspace()
     const { projects } = await indexFor(ws).read()
     return { workspaceId: ws.id, projects: [...projects].sort((a,b) =>
       Number(/test/i.test(b)) - Number(/test/i.test(a)) || a.localeCompare(b)) }
   })
-  register('startTask', async ({ workspaceId, target, action, test }, id) => {
+  register('startTask', async ({ workspaceId, target, action, test, profile }, id) => {
     const ws = await workspace()
     const snapshot = explorers.get(ws.id)
     const testing = action === 'discover' || action === 'test'
-    const allowed = testing ? (await indexFor(ws).read()).projects.includes(target) :
+    const allowed = testing || action === 'run' ? (await indexFor(ws).read()).projects.includes(target) :
       snapshot?.projects.includes(target) || snapshot?.layouts.has(target)
     if (ws.id !== workspaceId || !allowed)
       throw Error('Select a project or solution in this workspace.')
-    if (!testing && !['restore', 'build', 'clean', 'rebuild', 'watch'].includes(action)) throw Error('Unknown project command.')
+    if (!testing && !['restore', 'build', 'clean', 'rebuild', 'watch', 'run'].includes(action)) throw Error('Unknown project command.')
     const file = await resolveFile(ws.root, target, /\.(csproj|slnx?)$/i)
     if (runs.get(id)?.state === 'running') throw Error('A command is already running.')
     const key = JSON.stringify([ws.id, target])
     if (test && !discoveries.get(key)?.has(test)) throw Error('Discover this test before running it.')
     if (action === 'watch' && !target.endsWith('.csproj')) throw Error('Select a project to watch.')
-    const args = action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
+    if (action === 'run') {
+      const profiles = await launchSettings(ws.root, target)
+      if (profile && !Object.hasOwn(profiles, profile)) throw Error('Select an available launch profile.')
+    }
+    const args = action === 'run' ? ['run', '--project', file, ...(profile ? ['--launch-profile', profile] : ['--no-launch-profile'])] :
+      action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
       [testing ? 'test' : action === 'rebuild' ? 'build' : action, file, '--nologo']
     if (action === 'rebuild') args.push('-t:Rebuild')
     if (action === 'discover') args.push('--list-tests')

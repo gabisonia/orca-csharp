@@ -9,11 +9,12 @@ export function taskOutput(request, section, currentWorkspace) {
     if (current?.workspaceId === currentWorkspace()) return
     const generation = ++sequence, workspaceId = currentWorkspace()
     current = { workspaceId }
-    const label = { restore: 'Restore', build: 'Build saved files', clean: 'Clean', rebuild: 'Rebuild', watch: 'Watch', discover: 'Discover tests', test: 'Run tests' }[action]
+    const label = { restore: 'Restore', build: 'Build saved files', clean: 'Clean', rebuild: 'Rebuild', watch: 'Watch', run: 'Run', discover: 'Discover tests', test: 'Run tests' }[action]
     section.hidden = false
     title.textContent = label + ' · ' + target
     output.textContent = 'Starting…'
     problems.replaceChildren()
+    cancel.textContent = action === 'run' || action === 'watch' ? 'Stop' : 'Cancel'
     cancel.hidden = true
     try {
       const { token } = await request('startTask', { workspaceId, target, action, ...extra })

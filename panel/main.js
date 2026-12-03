@@ -1,4 +1,5 @@
 import { managePackages } from './packages.js'
+import { startupProjects } from './startup.js'
 import { addDialog } from './authoring.js'
 import { taskOutput } from './tasks.js'
 import { quickOpen } from '../src/quick-open.js'
@@ -32,6 +33,8 @@ async function request(name, input, options) {
 }
 
 const startTask = taskOutput(request, document.querySelector('#task-output'), () => model?.workspaceId)
+const startup = startupProjects(request, startTask, () => model)
+document.querySelector('#run-startup').onclick = () => startup().catch(error => { message.textContent = error.message })
 function remember(change) {
   request('treeState', { workspaceId: model.workspaceId, solution: model.solution, ...change }).catch(
     (error) => {
@@ -178,7 +181,7 @@ function render(focus = tree.contains(document.activeElement)) {
         more.setAttribute('aria-label', 'More project commands')
         more.add(new Option('More…', ''))
         const commands = [['Clean', 'clean'], ['Rebuild', 'rebuild']]
-        if (row.kind === 'project') commands.push(['Watch', 'watch'], ['NuGet packages…', 'packages'])
+        if (row.kind === 'project') commands.push(['Watch', 'watch'], ['NuGet packages…', 'packages'], ['Set startup project…', 'startup'])
         for (const [label, value] of commands) more.add(new Option(label, value))
         more.onclick = more.onkeydown = event => event.stopPropagation()
         more.onchange = () => {
@@ -186,6 +189,7 @@ function render(focus = tree.contains(document.activeElement)) {
           more.value = ''
           if (action === 'packages') managePackages(request, { workspaceId: model.workspaceId, project: row.path },
             () => refresh(undefined, undefined, true)).catch(error => { message.textContent = error.message })
+          else if (action === 'startup') startup(row.path).catch(error => { message.textContent = error.message })
           else if (action) startTask(action, row.path)
         }
         actions.append(more)
