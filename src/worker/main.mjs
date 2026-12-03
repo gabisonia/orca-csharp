@@ -161,7 +161,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         return { error: e.message || String(e) }
       }
     })
-  const stopTasks = projectTasks({ register, workspace, explorers, openFile, onRestore(ws) {
+  const stopTasks = projectTasks({ register, workspace, explorers, indexFor, openFile, onRestore(ws) {
     indexFor(ws).restoreVersion++
     for (const tab of tabs.values()) if (tab.ws.id === ws.id) post(tab, 'refresh', {})
     const explorer = explorers.get(ws.id)
