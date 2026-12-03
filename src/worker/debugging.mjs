@@ -136,5 +136,13 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     if (!['next', 'stepIn', 'stepOut', 'continue'].includes(action)) throw Error('Unknown debugging command.')
     await s.adapter.request(action, { threadId: s.threadId })
   })
-  return () => { for (const s of sessions.values()) void stop(s).catch(() => {}) }
+  return {
+    sourceChanged(tab) {
+      const session = sessions.get(tab.ws.id)
+      if (!session || !['paused', 'running'].includes(session.phase)) return
+      const message = 'Save and restart the debugger to apply your source changes.'
+      if (session.message !== message) { session.message = message; publish(tab.ws) }
+    },
+    stop() { for (const s of sessions.values()) void stop(s).catch(() => {}) },
+  }
 }

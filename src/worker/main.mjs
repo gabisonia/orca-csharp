@@ -246,7 +246,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   packageManagement({ register, workspace, explorers, indexFor })
   projectAuthoring({ register, workspace, explorers, indexFor, openFile })
   const startups = new Map()
-  const stopDebugger = managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups })
+  const debuggerService = managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups })
   const stopTasks = projectTasks({
     startups,
     register, workspace, explorers, indexFor, openFile,
@@ -638,6 +638,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       throw Error('Retry document synchronization.')
     tab.buffer.chunks.push(text)
     if (!last) return resumed
+    const hadRevision = tab.revision >= 0
     const previousText = tab.text
     tab.text = tab.buffer.chunks.join('')
     tab.buffer = null
@@ -646,6 +647,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     await checkMembership(tab)
     const server = await service(tab)
     await server.sync(tab.uri, tab.text)
+    if (hadRevision && previousText !== tab.text) debuggerService.sourceChanged(tab)
     if (previousText !== tab.text) for (const other of tabs.values()) {
       if (other.group !== tab.group || !other.referenceCache) continue
       delete other.referenceCache
@@ -926,7 +928,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   return () => {
     stopped = true
     stopTasks()
-    stopDebugger()
+    debuggerService.stop()
     for (const task of preparing.values()) task.abort()
     for (const cache of indexes.values()) cache.close()
     for (const server of servers.values()) {

@@ -20,9 +20,10 @@ test('F5 stops in a managed API, inspects locals, steps and restarts', { skip: !
   ]
   await writeFile(file, source.join('\n'))
   const handlers = new Map(), tab = { id: 'tab', project, file, ws }, opened = []
-  t.after(managedDebugging({ register: (name, fn) => handlers.set(name, fn), tabs: new Map([['tab', tab]]),
+  const debuggerService = managedDebugging({ register: (name, fn) => handlers.set(name, fn), tabs: new Map([['tab', tab]]),
     binding: () => tab, indexFor: () => ({ read: async () => ({ projects: [project] }) }),
-    startups: new Map(), openFile: async (...args) => opened.push(args), post() {} }))
+    startups: new Map(), openFile: async (...args) => opened.push(args), post() {} })
+  t.after(() => debuggerService.stop())
   const call = (name, data = {}) => handlers.get(name)(data, 'tab')
   const cmd = command => call('debugCommand', { command })
   async function wait(predicate) {
@@ -44,6 +45,8 @@ test('F5 stops in a managed API, inspects locals, steps and restarts', { skip: !
   assert.ok(paused.variables.some(v => v.name === 'id' && v.value === '4'))
   assert.equal(opened.at(-1)[2].start.line, 6)
   assert.ok(paused.breaks[0].verified)
+  debuggerService.sourceChanged(tab)
+  assert.match((await call('debugStatus')).message, /Save and restart/)
   await cmd('stepIn')
   await wait(row => row.variables.some(v => v.name === 'value'))
   await cmd('stepOut')
