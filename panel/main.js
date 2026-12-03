@@ -1,3 +1,4 @@
+import { managePackages } from './packages.js'
 import { addDialog } from './authoring.js'
 import { taskOutput } from './tasks.js'
 import { quickOpen } from '../src/quick-open.js'
@@ -177,10 +178,16 @@ function render(focus = tree.contains(document.activeElement)) {
         more.setAttribute('aria-label', 'More project commands')
         more.add(new Option('More…', ''))
         const commands = [['Clean', 'clean'], ['Rebuild', 'rebuild']]
-        if (row.kind === 'project') commands.push(['Watch', 'watch'])
+        if (row.kind === 'project') commands.push(['Watch', 'watch'], ['NuGet packages…', 'packages'])
         for (const [label, value] of commands) more.add(new Option(label, value))
         more.onclick = more.onkeydown = event => event.stopPropagation()
-        more.onchange = () => { const action = more.value; more.value = ''; if (action) startTask(action, row.path) }
+        more.onchange = () => {
+          const action = more.value
+          more.value = ''
+          if (action === 'packages') managePackages(request, { workspaceId: model.workspaceId, project: row.path },
+            () => refresh(undefined, undefined, true)).catch(error => { message.textContent = error.message })
+          else if (action) startTask(action, row.path)
+        }
         actions.append(more)
         el.append(actions)
       }

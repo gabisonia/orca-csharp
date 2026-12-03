@@ -196,6 +196,12 @@
     <section class="task-output" id="task-output" hidden aria-label="Project command output">
       <h2 aria-live="polite"></h2><button hidden>Cancel</button><div></div><pre></pre>
     </section>
+    <dialog id="package-dialog" aria-label="Manage NuGet packages">
+      <h2>NuGet packages</h2><fieldset><form><label>Search configured sources<input required type="search"></label><button>Search</button></form>
+      <label>Package<select id="package-list"></select></label><label>Version<select id="package-version"></select></label>
+      <button id="package-add">Add or update</button><label>Installed packages<select id="installed-packages"></select></label>
+      <button id="package-remove">Remove</button></fieldset><p role="status"></p><button id="package-close">Close</button>
+    </dialog>
     <dialog id="add-dialog" aria-labelledby="add-title">
       <form><h2 id="add-title">Add to solution</h2>
         <label>Action<select id="add-kind"></select></label>

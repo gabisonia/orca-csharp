@@ -16,6 +16,7 @@ import {
 } from './workspace.mjs'
 import { workspaceIndex, searchFiles } from './search.mjs'
 import { projectAuthoring } from './authoring.mjs'
+import { packageManagement } from './packages.mjs'
 import { projectTasks } from './tasks.mjs'
 import { renameService } from './rename.mjs'
 import { Roslyn } from './roslyn.mjs'
@@ -241,6 +242,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         return { error: e.message || String(e), ...(e.code === 'unbound' ? { code: e.code } : {}) }
       }
     })
+  packageManagement({ register, workspace, explorers, indexFor })
   projectAuthoring({ register, workspace, explorers, indexFor, openFile })
   const stopTasks = projectTasks({
     register, workspace, explorers, indexFor, openFile,
