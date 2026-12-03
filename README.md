@@ -25,6 +25,10 @@ Run the approval command printed by Orca to enable the plugin. The worker uses w
 2. Expand a project and open a C# file. The tree uses the project's evaluated compile items, including linked files inside the workspace. Use **Refresh** after adding files or editing a project.
 3. Select the **C#** view if Orca shows Source. The editor connects automatically when the tab's contents match exactly one saved C# file. When the path is ambiguous, **Connect this file** lets you confirm it. The editor finds the nearest project that compiles the file and uses its smallest containing solution by C# project count. An applicable solution selected in the explorer takes precedence. Navigation carries that context into the destination tab.
 
+Use **Reveal Active File** to select the connected C# file in its logical project folder. **Collapse All** leaves solution roots open. Project rows show loading progress and offer **Retry** if evaluation fails.
+
+Expand a project’s **Dependencies** node to browse its project, package, and framework references. Restored packages show their resolved versions. The tree refreshes when NuGet writes new restore output.
+
 The first tab in a solution starts Roslyn and prepares its declaration index. Other tabs share that process and navigation uses the live buffers, including unsaved edits.
 
 ## Quick Open

@@ -19,6 +19,7 @@ let generation = 0,
   model,
   state,
   files,
+  dependencies,
   visible = []
 
 async function request(name, input, options) {
@@ -62,7 +63,19 @@ function sourceTree(project, items) {
 }
 function projectNode(path, parent) {
   const project = node('project', basename(path).replace(/\.csproj$/i, ''), parent, path, { path })
-  if (files.get(path)?.items) sourceTree(project, files.get(path).items)
+  if (files.get(path)?.data) sourceTree(project, files.get(path).data)
+  const refs = node('dependencies', 'Dependencies', project, 'dependencies', { project: path })
+  project.children.unshift(refs)
+  const data = dependencies.get(path)?.data
+  if (data) {
+    for (const [label, entries] of Object.entries(data.groups)) {
+      const group = node('folder', label, refs, label)
+      for (const entry of entries) group.children.push(node('reference', entry, group, entry))
+      if (label === 'Packages' && data.missing.length)
+        group.children.push(node('reference', 'Restore required · ' + data.missing.join(', '), group, 'restore'))
+      refs.children.push(group)
+    }
+  }
   return project
 }
 function solutionTree(layout) {
@@ -125,7 +138,7 @@ function render(focus = tree.contains(document.activeElement)) {
       el.setAttribute('aria-selected', row === selected)
       el.setAttribute('aria-label', row.label)
       el.tabIndex = row === selected ? 0 : -1
-      const branch = row.kind === 'project' || row.children.length > 0
+      const branch = row.kind === 'project' || row.kind === 'dependencies' || row.children.length > 0
       if (branch) el.setAttribute('aria-expanded', state.expanded.has(row.key))
       el.style.setProperty('--indent', (row.level - 1) * 13 + 'px')
       const arrow = document.createElement('span'),
@@ -136,7 +149,9 @@ function render(focus = tree.contains(document.activeElement)) {
       label.textContent = row.label
       el.title = row.path || row.label
       el.append(arrow, icon, label)
-      const projectState = row.kind === 'project' && state.expanded.has(row.key) && files.get(row.path)
+      const cache = row.kind === 'project' ? files : row.kind === 'dependencies' ? dependencies : null
+      const projectPath = row.kind === 'project' ? row.path : row.project
+      const projectState = state.expanded.has(row.key) && cache?.get(projectPath)
       if (projectState?.pending) {
         el.setAttribute('aria-busy', 'true')
         const spinner = document.createElement('span')
@@ -153,8 +168,8 @@ function render(focus = tree.contains(document.activeElement)) {
         retry.onclick = event => {
           event.stopPropagation()
           el.focus()
-          files.delete(row.path)
-          loadProject(row.path)
+          cache.delete(projectPath)
+          loadRow(row)
         }
         retry.onkeydown = event => event.stopPropagation()
         el.append(retry)
@@ -211,18 +226,34 @@ function render(focus = tree.contains(document.activeElement)) {
   )
   if (focus) tree.querySelector('[tabindex="0"]')?.focus()
 }
-function loadProject(project) {
-  if (files.has(project)) return files.get(project).pending
+function loadRow(row) {
+  return row.kind === 'project' ? loadProject(row.path) :
+    loadOnce(dependencies, row.project, () => request('projectDependencies', {
+      workspaceId: model.workspaceId, project: row.project,
+    }))
+}
+function loadVisible() {
+  return Promise.all(visible.filter(row => state.expanded.has(row.key) &&
+    (row.kind === 'project' || row.kind === 'dependencies')).map(loadRow))
+}
+function loadOnce(cache, project, fetchData) {
+  if (cache.has(project)) return cache.get(project).pending
+  const current = generation
   const entry = {}
-  files.set(project, entry)
-  entry.pending = readProject(project)
+  cache.set(project, entry)
+  entry.pending = fetchData().then(data => {
+    cache.set(project, { data })
+  }, error => {
+    cache.set(project, { error: error.message })
+  }).finally(() => {
+    if (current === generation && (cache === files || cache === dependencies)) render()
+  })
   render()
   return entry.pending
 }
-async function readProject(project) {
-  const current = generation
-  const cache = files
-  try {
+function loadProject(project) {
+  return loadOnce(files, project, async () => {
+    const current = generation
     const items = []
     let page
     do {
@@ -230,13 +261,8 @@ async function readProject(project) {
       if (current !== generation) return
       items.push(...page.items)
     } while (items.length < page.total)
-    cache.set(project, { items })
-    render()
-  } catch (error) {
-    if (current !== generation) return
-    cache.set(project, { error: error.message })
-    render()
-  }
+    return items
+  })
 }
 async function activate(row) {
   const current = generation
@@ -250,14 +276,12 @@ async function activate(row) {
     }
     return
   }
-  if (row.kind !== 'project' && !row.children.length) return
+  if (row.kind !== 'project' && row.kind !== 'dependencies' && !row.children.length) return
   if (state.expanded.has(row.key)) state.expanded.delete(row.key)
   else state.expanded.add(row.key)
   remember(state.expanded.has(row.key) ? { expanded: row.key } : { collapsed: row.key })
   render(true)
-  await Promise.all(
-    visible.filter((r) => r.kind === 'project' && state.expanded.has(r.key)).map((r) => loadProject(r.path)),
-  )
+  await loadVisible()
 }
 async function refresh(solution, workspaceId, force = false) {
   const current = ++generation
@@ -270,6 +294,7 @@ async function refresh(solution, workspaceId, force = false) {
     model = next
     setActiveFile(next.activeFile)
     files = new Map()
+    dependencies = new Map()
     const key = JSON.stringify([model.workspaceId, model.solution])
     if (!workspaces.has(key)) {
       const expanded = new Set(model.tree?.expanded)
@@ -290,11 +315,7 @@ async function refresh(solution, workspaceId, force = false) {
     const errors = model.layouts.filter(layout => layout.error).map(layout => layout.solution + ' · ' + layout.error)
     message.textContent = errors.join('\n') || (model.projects.length || model.layouts.length ? '' : 'No C# projects')
     render(false)
-    await Promise.all(
-      visible
-        .filter((r) => r.kind === 'project' && state.expanded.has(r.key))
-        .map((r) => loadProject(r.path)),
-    )
+    await loadVisible()
     if (current === generation && focused) render(true)
   } catch (error) {
     if (current !== generation) return
@@ -354,6 +375,12 @@ async function revealActiveFile() {
   tree.querySelector('[tabindex="0"]').scrollIntoView({ block: 'nearest' })
 }
 revealButton.onclick = () => revealActiveFile().catch(error => { message.textContent = error.message })
+orca.plugin.on('dependenciesChanged', ({ workspaceId }) => {
+  if (model?.workspaceId !== workspaceId) return
+  dependencies = new Map()
+  render()
+  loadVisible()
+})
 orca.plugin.on('activeFile', ({ workspaceId, file }) => {
   if (model?.workspaceId === workspaceId) setActiveFile(file)
 })

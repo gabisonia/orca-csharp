@@ -9,6 +9,7 @@ import {
   resolveFile,
   run,
   compileItems,
+  projectDependencies,
   findProjectTarget,
   solutionLayouts,
 } from './workspace.mjs'
@@ -38,6 +39,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (!indexes.has(ws.root)) {
       indexes.set(ws.root, workspaceIndex(ws.root, () => {
         for (const tab of tabs.values()) if (tab.ws.root === ws.root) post(tab, 'refresh', {})
+        for (const explorer of explorers.values())
+          if (explorer.ws.root === ws.root) post(explorer, 'dependenciesChanged', { workspaceId: explorer.ws.id })
       }))
     }
     return indexes.get(ws.root)
@@ -206,6 +209,12 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       )
     return { snapshot, items: await snapshot.contents.get(project) }
   }
+  register('projectDependencies', async ({ workspaceId, project }) => {
+    const ws = await workspace()
+    if (workspaceId !== ws.id || !explorers.get(ws.id)?.projects.includes(project))
+      throw Error('Refresh Solution Explorer for the active workspace.')
+    return projectDependencies(ws.root, project)
+  })
   register('projectFiles', async (input) => {
     const { items } = await explorerProject(input)
     const offset = input.offset || 0

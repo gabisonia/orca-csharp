@@ -50,6 +50,8 @@ test(
     const texts = {}
     for (const file of ['App/Caller.cs', 'Core/IGreeting.cs', 'Core/Greetings.cs'])
       texts[file] = await readFile(path.join(root, file), 'utf8')
+    texts['Shared.cs'] = await readFile(path.join(root, 'Shared.cs'), 'utf8')
+    texts['Caller.cs'] = texts['App/Caller.cs']
     texts['Script.csx'] = 'System.Console.WriteLine(1);'
     await writeFile(path.join(root, 'Script.csx'), texts['Script.csx'])
     const handlers = new Map()
@@ -94,8 +96,10 @@ test(
       server,
     )
     t.after(stop)
+    let dependencyRequests = 0
     let failProjectLoad
     await page.exposeBinding('request', async ({ frame }, name, data) => {
+      if (name === 'projectDependencies') dependencyRequests++
       if (name === 'projectFiles' && failProjectLoad) {
         const blocked = failProjectLoad
         failProjectLoad = null
@@ -210,6 +214,23 @@ test(
     assert.equal(await retry.getAttribute('title'), 'Project evaluation failed')
     await retry.click()
     await item('Caller.cs').waitFor()
+    assert.equal(dependencyRequests, 0)
+    await item('Dependencies').click()
+    await item('Projects').click()
+    await item('../Core/Core.csproj').waitFor()
+    await item('Frameworks').click()
+    await item('Microsoft.NETCore.App').waitFor()
+    assert.equal(dependencyRequests, 1)
+    const assetsFile = path.join(root, 'App/obj/project.assets.json')
+    const assets = await readFile(assetsFile)
+    await rm(assetsFile)
+    await panel.locator('[aria-label="Packages"][aria-expanded="false"]').waitFor()
+    await item('Packages').click()
+    await item('Restore required · net10.0').waitFor()
+    await writeFile(assetsFile, assets)
+    await item('Restore required · net10.0').waitFor({ state: 'detached' })
+    await item('Microsoft.NETCore.App').waitFor()
+    await item('Dependencies').click()
     await item('App').press('ArrowRight')
     await item('Caller.cs').press('Enter')
     const callerFrame = page.frameLocator('iframe[name="App/Caller.cs"]')
@@ -311,7 +332,12 @@ test(
     assert.equal(await item('App').evaluate(el => el.classList.contains('in-branch')), false)
     await item('Core').click()
     await item('Models').press('ArrowRight')
+    await item('Shared.cs').click()
+    await bind('Shared.cs')
+    await item('Models').click()
+    await panel.getByRole('button', { name: 'Reveal Active File' }).click()
     await item('Shared.cs').waitFor()
+    assert.equal(await item('Shared.cs').getAttribute('aria-selected'), 'true')
     await item('IGreeting.cs').click()
     const contract = await bind('Core/IGreeting.cs')
     // Edit the live interface buffer, leaving the fixture on disk untouched.
@@ -448,6 +474,14 @@ test(
     await panel.evaluate(() => window.events['workspace.changed']({ context: { workspaceId: 'app' } }))
     await item('App').waitFor()
     assert.equal(await item('Greetings.slnx').count(), 0)
+    await item('App').click()
+    await item('Caller.cs').click()
+    await bind('Caller.cs')
+    await panel.getByRole('button', { name: 'Collapse All' }).click()
+    assert.equal(await item('Caller.cs').count(), 0)
+    await panel.getByRole('button', { name: 'Reveal Active File' }).click()
+    await item('Caller.cs').waitFor()
+    assert.equal(await item('Caller.cs').getAttribute('aria-selected'), 'true')
     workspaceId = 'greetings'
     await writeFile(path.join(root, 'notes.md'), 'Build notes')
     await writeFile(

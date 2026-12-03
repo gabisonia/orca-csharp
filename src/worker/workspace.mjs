@@ -111,16 +111,63 @@ export async function solutionLayouts(root, index, solutions, serverDir) {
   })
 }
 
-export async function compileItems(root, project) {
+async function evaluateFrameworks(root, project, items, properties) {
   const file = await resolveFile(root, project, /\.csproj$/i)
   async function evaluate(framework) {
-    const args = ['msbuild', file, '-nologo', '-getItem:Compile', '-getProperty:TargetFrameworks']
+    const args = ['msbuild', file, '-nologo', '-getItem:' + items, '-getProperty:TargetFrameworks,' + properties]
     if (framework) args.push('-property:TargetFramework=' + framework)
     const { stdout } = await run(dotnet(), args, { cwd: root, maxBuffer: 64 * 1024 * 1024 })
     return JSON.parse(stdout)
   }
   const initial = await evaluate()
   const frameworks = initial.Properties.TargetFrameworks.split(';').filter(Boolean)
+  const evaluations = []
+  for (const framework of frameworks) evaluations.push(await evaluate(framework))
+  return evaluations.length ? evaluations : [initial]
+}
+
+export async function projectDependencies(root, project) {
+  const evaluations = await evaluateFrameworks(root, project,
+    'ProjectReference,PackageReference,FrameworkReference', 'TargetFramework,ProjectAssetsFile')
+  const groups = { Projects: new Set(), Packages: new Set(), Frameworks: new Set() }
+  const missing = new Set(), assetsFiles = new Map()
+  for (const { Properties, Items } of evaluations) {
+    const framework = Properties.TargetFramework
+    const assetsFile = Properties.ProjectAssetsFile
+    if (!assetsFiles.has(assetsFile)) {
+      const file = assetsFile && await resolveFile(root, path.relative(root, assetsFile), /\.json$/i).catch(() => null)
+      const assets = file && await readFile(file, 'utf8').then(JSON.parse).catch(() => null)
+      assetsFiles.set(assetsFile, assets)
+    }
+    const assets = assetsFiles.get(assetsFile)
+    const targetKey = Object.keys(assets?.project?.frameworks || {}).find(key =>
+      key === framework || assets.project.frameworks[key].targetAlias === framework)
+    const target = assets?.targets?.[targetKey]
+    const versions = new Map()
+    for (const [id, info] of Object.entries(target || {})) {
+      if (info.type === 'package') {
+        const [name, version] = id.split('/')
+        versions.set(name.toLowerCase(), version)
+      }
+    }
+    const suffix = evaluations.length > 1 ? ' (' + framework + ')' : ''
+    for (const item of Items.ProjectReference) groups.Projects.add(item.Identity + suffix)
+    for (const item of Items.FrameworkReference) groups.Frameworks.add(item.Identity + suffix)
+    if (!target) missing.add(framework || 'project')
+    for (const item of Items.PackageReference) {
+      const version = versions.get(item.Identity.toLowerCase())
+      groups.Packages.add(item.Identity + (version ? ' · ' + version : '') + suffix)
+    }
+  }
+  return {
+    groups: Object.fromEntries(Object.entries(groups).map(([name, values]) => [name, [...values].sort()])),
+    missing: [...missing],
+  }
+}
+
+export async function compileItems(root, project) {
+  const file = path.resolve(root, project)
+  const evaluations = await evaluateFrameworks(root, project, 'Compile', 'TargetFramework')
   const items = new Map()
   async function collect(evaluation) {
     for (const item of evaluation.Items.Compile) {
@@ -134,9 +181,7 @@ export async function compileItems(root, project) {
       items.set(JSON.stringify(row), row)
     }
   }
-  if (frameworks.length) {
-    for (const framework of frameworks) await collect(await evaluate(framework))
-  } else await collect(initial)
+  for (const evaluation of evaluations) await collect(evaluation)
   return [...items.values()].sort((a, b) => a.display.localeCompare(b.display))
 }
 

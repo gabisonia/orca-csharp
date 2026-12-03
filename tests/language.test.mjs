@@ -15,6 +15,7 @@ import {
   findProjectTarget,
   solutionLayouts,
   compileItems,
+  projectDependencies,
 } from '../src/worker/workspace.mjs'
 
 import { fileHint } from '../src/file-hint.mjs'
@@ -99,6 +100,24 @@ test('solution membership, logical links and exclusions come from evaluated proj
   const [legacy] = await solutionLayouts(root, await indexWorkspace(root), ['Legacy.sln'], server)
   assert.deepEqual(legacy.projects, [{ path: 'Core/Core.csproj', folder: '/Libraries/Contracts/' }])
   assert.deepEqual(legacy.folders, greetings.folders)
+})
+test('dependency groups use evaluated references and restored package versions', async t => {
+  const root = await temporary(t)
+  await cp(fixture, root, { recursive: true, filter: f => !['bin', 'obj'].includes(path.basename(f)) })
+  const project = 'App/App.csproj', file = path.join(root, project)
+  await writeFile(file, (await readFile(file, 'utf8')).replace('</ItemGroup>',
+    '<PackageReference Include="Example.Library" Version="[1.2.0,2.0.0)" /></ItemGroup>'))
+  const before = await projectDependencies(root, project)
+  assert.deepEqual(before.missing, ['net10.0'])
+  assert.deepEqual(before.groups.Packages, ['Example.Library'])
+  assert.ok(before.groups.Projects.some(ref => ref.endsWith('Core.csproj')))
+  assert.ok(before.groups.Frameworks.includes('Microsoft.NETCore.App'))
+  await run(dotnet(), ['pack', 'Core/Core.csproj', '-o', 'feed', '-p:PackageId=Example.Library',
+    '-p:PackageVersion=1.2.0'], { cwd: root })
+  await run(dotnet(), ['restore', project, '--source', path.join(root, 'feed'), '--packages', path.join(root, 'packages')], { cwd: root })
+  const after = await projectDependencies(root, project)
+  assert.deepEqual(after.missing, [])
+  assert.deepEqual(after.groups.Packages, ['Example.Library · 1.2.0'])
 })
 test('connecting tabs out of order keeps their file and selected solution', async (t) => {
   const root = await temporary(t)
