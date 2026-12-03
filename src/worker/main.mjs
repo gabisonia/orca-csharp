@@ -181,12 +181,13 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       looseProjects: snapshot.solution ? [] : index.projects.filter(project => !members.has(project)),
     }
   })
-  register('treeState', ({ workspaceId, solution, selected, expanded, collapsed }) => {
+  register('treeState', ({ workspaceId, solution, selected, expanded, collapsed, expandedKeys }) => {
     if (!explorers.has(workspaceId)) return
     const id = key(workspaceId, solution)
     if (!treeStates.has(id)) treeStates.set(id, { selected: null, expanded: new Set() })
     const state = treeStates.get(id)
     if (selected) state.selected = selected
+    if (expandedKeys) state.expanded = new Set(expandedKeys)
     if (expanded) state.expanded.add(expanded)
     if (collapsed) state.expanded.delete(collapsed)
   })

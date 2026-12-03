@@ -115,6 +115,7 @@ function render(focus = tree.contains(document.activeElement)) {
     if (state.expanded.has(row.key)) row.children.forEach((child) => add(child, level + 1))
   }
   roots.forEach((row) => add(row, 1))
+  collapseButton.disabled = !visible.length
   const selected = visible.find((row) => row.key === state.selected) || visible[0]
   tree.replaceChildren(
     ...visible.map((row) => {
@@ -273,10 +274,20 @@ async function refresh(solution, workspaceId, force = false) {
   } catch (error) {
     if (current !== generation) return
     setActiveFile(null)
+    collapseButton.disabled = true
     tree.replaceChildren()
     picker.hidden = true
     message.textContent = error.message
   }
+}
+const collapseButton = document.querySelector('#collapse')
+collapseButton.onclick = () => {
+  let selected = visible.find(row => row.key === state.selected) || visible[0]
+  while (selected.parent && selected.parent.kind !== 'solution') selected = selected.parent
+  state.expanded = new Set(model.layouts.map(layout => node('solution', '', null, layout.solution).key))
+  state.selected = selected.key
+  remember({ expandedKeys: [...state.expanded], selected: selected.key })
+  render(true)
 }
 const revealButton = document.querySelector('#reveal')
 let active
