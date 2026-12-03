@@ -22,6 +22,10 @@ export function quickOpen(request) {
       aria-expanded="true" aria-controls="quick-results" placeholder="Search files or type # for symbols…">
     <button aria-label="Close Quick Open" title="Close">×</button></div>
     <div class="quick-scope" role="status"></div><div id="quick-results" role="listbox" aria-label="Results"></div>`
+  const more = document.createElement('button')
+  more.textContent = 'Show more results'
+  more.hidden = true
+  dialog.append(more)
   document.body.append(dialog)
   const input = dialog.querySelector('input'),
     list = dialog.querySelector('[role=listbox]')
@@ -55,7 +59,7 @@ export function quickOpen(request) {
       opening = false
     }
   }
-  async function search(query, controller) {
+  async function search(query, controller, offset = 0) {
     try {
       const session = await ready
       if (controller.signal.aborted) return
@@ -64,13 +68,14 @@ export function quickOpen(request) {
       const label = (symbols ? 'Symbols' : 'Files') + ' · ' + (context || 'Open a C# project file')
       scope.textContent = label
       if (symbols && !query.slice(1).trim()) return
-      const result = await request('search', { token: session.token, query }, { signal: controller.signal })
+      const result = await request('search', { token: session.token, query, offset }, { signal: controller.signal })
       if (controller.signal.aborted) return
       if (symbols && result.target) scope.textContent = 'Symbols · ' + result.target
       if (symbols && !result.target) return
-      rows = result.rows
-      if (result.capped) scope.textContent += ' · First 100 results. Refine your search.'
-      else if (!rows.length) scope.textContent += ' · No matches'
+      rows = offset ? rows.concat(result.rows) : result.rows
+      more.hidden = !result.more
+      more.disabled = false
+      if (!rows.length) scope.textContent += ' · No matches'
       const fragment = document.createDocumentFragment()
       for (const [index, row] of rows.entries()) {
         const option = document.createElement('div')
@@ -101,9 +106,10 @@ export function quickOpen(request) {
         fragment.append(option)
       }
       list.replaceChildren(fragment)
-      select(rows.length ? 0 : -1, false)
+      select(rows.length ? offset : -1, Boolean(offset))
+      if (offset) input.focus()
     } catch (error) {
-      if (!controller.signal.aborted) scope.textContent = error.message
+      if (!controller.signal.aborted) { more.disabled = false; scope.textContent = error.message }
     }
   }
   function update() {
@@ -111,11 +117,16 @@ export function quickOpen(request) {
     clearTimeout(timer)
     current = new AbortController()
     rows = []
+    more.hidden = true
     list.replaceChildren()
     select(-1)
     const query = input.value
     if (query.startsWith('#')) timer = setTimeout(search, 65, query, current)
     else search(query, current)
+  }
+  more.onclick = () => {
+    more.disabled = true
+    search(input.value, current, rows.length)
   }
   input.oninput = update
   input.onkeydown = (event) => {

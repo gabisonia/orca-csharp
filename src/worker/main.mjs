@@ -562,7 +562,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     searches.set(id, session)
     return { token: session.token, workspace: ws.name, target }
   })
-  register('search', async ({ token, query }, id, signal) => {
+  register('search', async ({ token, query, offset = 0 }, id, signal) => {
     const session = searches.get(id)
     if (session?.token !== token) throw Error('Open Quick Open again.')
     const { ws } = session
@@ -573,6 +573,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       (tab?.ws.id === ws.id && tab.target) || explorers.get(ws.id)?.solution || lastTargets.get(ws.id)
     const target = session.target
     if (!pattern || !target) return { rows: [], target: target || null }
+    function page(rows) {
+      return { rows: rows.slice(offset, offset + 100), target, more: offset + 100 < rows.length }
+    }
+    if (offset) {
+      if (session.page?.pattern !== pattern) throw Error('Search changed. Run the query again.')
+      return page(session.page.rows)
+    }
+    const sequence = session.sequence = Symbol()
     const group = key(ws.id, target)
     const server = await service({ ws, target, group })
     try {
@@ -583,7 +591,8 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         if (loc)
           rows.push({ ...loc, name: symbol.name, kind: symbol.kind, detail: symbol.containerName || '' })
       }
-      return { rows, target, capped: symbols?.length >= 100 }
+      if (session.sequence === sequence) session.page = { pattern, rows }
+      return page(rows)
     } finally {
       retireWhenIdle(group, server)
     }
