@@ -66,10 +66,11 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     return jump?.expires > Date.now() ? jump.range : null
   }
   async function service(tab) {
+    const { group } = tab
     const { membership, restoreVersion } = indexFor(tab.ws)
-    let server = servers.get(tab.group)
+    let server = servers.get(group)
     if (server && (server.membership !== membership || server.restoreVersion !== restoreVersion)) {
-      servers.delete(tab.group)
+      servers.delete(group)
       clearTimeout(server.idleTimer)
       server.stop()
       server = null
@@ -81,21 +82,21 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         toolDir: serverDir,
         log: (message) => orca.log(message),
         refresh: () => {
-          for (const t of tabs.values()) if (t.group === tab.group) post(t, 'refresh', {})
+          for (const t of tabs.values()) if (t.group === group) post(t, 'refresh', {})
         },
         onExit: (reason) => {
-          if (servers.get(tab.group) !== server) return
-          servers.delete(tab.group)
+          if (servers.get(group) !== server) return
+          servers.delete(group)
           for (const t of tabs.values())
-            if (t.group === tab.group) post(t, 'disconnected', { reason: reason.slice(-500) })
+            if (t.group === group) post(t, 'disconnected', { reason: reason.slice(-500) })
         },
       })
       server.membership = membership
       server.restoreVersion = restoreVersion
-      servers.set(tab.group, server)
+      servers.set(group, server)
       server.replay = Promise.all(
         [...tabs.values()]
-          .filter((t) => t.group === tab.group && t.text !== undefined)
+          .filter((t) => t.group === group && t.text !== undefined)
           .map((t) => server.sync(t.uri, t.text)),
       )
     }
@@ -177,6 +178,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const cache = indexFor(ws)
     if (refresh) cache.invalidate(true)
     cache.refreshIfUnwatched()
+    snapshot.membership = cache.membership
     const index = await cache.read()
     snapshot.solution = index.solutions.includes(snapshot.solution)
       ? snapshot.solution
@@ -214,15 +216,22 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const snapshot = explorers.get(ws.id)
     if (workspaceId !== ws.id || !snapshot?.projects?.includes(project))
       throw Error('Refresh Solution Explorer for the active workspace.')
-    if (!snapshot.contents.has(project))
-      snapshot.contents.set(
-        project,
-        compileItems(ws.root, project).catch((error) => {
-          snapshot.contents.delete(project)
-          throw error
-        }),
-      )
-    return { snapshot, items: await snapshot.contents.get(project) }
+    const cache = indexFor(ws)
+    cache.refreshIfUnwatched()
+    const membership = cache.membership
+    let entry = snapshot.contents.get(project)
+    if (entry?.membership !== membership) {
+      entry = { membership, items: compileItems(ws.root, project) }
+      snapshot.contents.set(project, entry)
+    }
+    try {
+      const items = await entry.items
+      if (membership !== cache.membership) throw Error('Project membership changed. Refresh this project.')
+      return { snapshot, items, membership }
+    } catch (error) {
+      if (snapshot.contents.get(project) === entry) snapshot.contents.delete(project)
+      throw error
+    }
   }
   function explorerTarget(snapshot, project, solution) {
     const target = solution || snapshot.solution
@@ -258,15 +267,20 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     return { items: items.slice(offset, offset + 100), total: items.length }
   })
   register('openSource', async (input) => {
-    const { snapshot, items } = await explorerProject(input)
-    if (!items.some((item) => item.path === input.path)) throw Error('Refresh this project.')
-    const target = input.solution || snapshot.solution
-    if (target && !snapshot.layouts.get(target)?.projects?.some(project => project.path === input.project))
-      throw Error('Refresh this solution.')
-    await openFile(snapshot.ws, input.path, null, {
-      project: input.project,
-      target,
-    })
+    const { snapshot, items, membership } = await explorerProject(input)
+    const item = items.find(row => row.path === input.path)
+    if (!item) throw Error('Refresh this project.')
+    const { project } = input
+    const target = explorerTarget(snapshot, project, input.solution)
+    let owner = { project, target, display: item.display }
+    if (membership !== snapshot.membership || [...snapshot.layouts.values()].some(layout => layout.error)) {
+      const cache = indexFor(snapshot.ws)
+      owner = await findProjectTarget(snapshot.ws.root, await cache.read(), item.path,
+        { toolDir: serverDir, project, target })
+      if (!owner || ((input.solution || snapshot.solution) && owner.target !== target) ||
+          membership !== cache.membership) throw Error('Project membership changed. Refresh Solution Explorer.')
+    }
+    await openFile(snapshot.ws, item.path, null, { project, target: owner.target, membership, owner })
   })
   register('openSolutionItem', async ({ workspaceId, solution, path: file }) => {
     const ws = await workspace()
@@ -277,15 +291,20 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     await resolveFile(ws.root, file, /./)
     await orca.host.call('editor.open', { workspaceId: ws.id, path: file })
   })
-  async function ownerFor(ws, index, file, signal) {
+  async function ownerFor(ws, index, file, signal, preferred) {
     const jump = jumps.get(key(ws.id, file))
-    const hint = jump?.expires > Date.now() ? jump : null
-    return findProjectTarget(ws.root, index, path.relative(ws.root, file), {
-      toolDir: serverDir,
-      project: hint?.project,
-      target: hint?.target ?? explorers.get(ws.id)?.solution,
-      signal,
-    })
+    const hint = jump?.expires > Date.now() ? jump : preferred
+    const cache = indexFor(ws)
+    const membership = cache.membership
+    if (hint?.owner && hint.membership === membership) return hint.owner
+    const project = hint?.project
+    const target = hint?.target ?? explorers.get(ws.id)?.solution
+    const cacheKey = key(file, project, target)
+    if (cache.owners.has(cacheKey)) return cache.owners.get(cacheKey)
+    const owner = await findProjectTarget(ws.root, index, path.relative(ws.root, file),
+      { toolDir: serverDir, project, target, signal })
+    if (owner && membership === cache.membership) cache.owners.set(cacheKey, owner)
+    return owner
   }
   register('prepare', async ({ warm = true, ...input }, id, signal) => {
     if (tabs.has(id) || !input.hash) return
@@ -430,29 +449,37 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (!tab) throw Object.assign(Error('Reconnect this file to its workspace.'), { code: 'unbound' })
     return tab
   }
+  async function applyOwner(tab, owner, generation) {
+    if (owner.target !== tab.target) {
+      const previous = tab.group,
+        server = servers.get(previous)
+      await server?.closeDocument(tab.uri)
+      tab.target = owner.target
+      tab.group = key(tab.ws.id, owner.target)
+      retireWhenIdle(previous, server)
+      if (tab.text !== undefined) await (await service(tab)).sync(tab.uri, tab.text)
+    }
+    tab.completions = null
+    tab.project = owner.project
+    if (activeEditors.get(tab.ws.id) === tab.id) notifyExplorer(tab.ws)
+    tab.membership = generation
+    lastTargets.set(tab.ws.id, owner.target)
+    post(tab, 'scope', { ...owner, path: path.relative(tab.ws.root, tab.file) })
+  }
   async function checkMembership(tab) {
     const cache = indexFor(tab.ws)
     if (tab.membership === cache.membership) return
     if (tab.checking) return tab.checking
     const generation = cache.membership
     tab.checking = (async () => {
-      const owner = await ownerFor(tab.ws, await cache.read(), tab.file)
+      const index = await cache.read()
+      const previous = index.projects.includes(tab.project)
+        ? await ownerFor(tab.ws, index, tab.file, undefined, { project: tab.project, target: tab.target })
+        : null
+      const owner = previous ?? await ownerFor(tab.ws, index, tab.file)
       if (tabs.get(tab.id) !== tab) throw Error('The active file changed.')
       if (!owner) throw Error('No C# project contains ' + path.relative(tab.ws.root, tab.file))
-      if (owner.target !== tab.target) {
-        const previous = tab.group,
-          server = servers.get(previous)
-        await server?.closeDocument(tab.uri)
-        tab.target = owner.target
-        tab.group = key(tab.ws.id, owner.target)
-        retireWhenIdle(previous, server)
-        if (tab.text !== undefined) await (await service(tab)).sync(tab.uri, tab.text)
-      }
-      tab.project = owner.project
-      if (activeEditors.get(tab.ws.id) === tab.id) notifyExplorer(tab.ws)
-      tab.membership = generation
-      lastTargets.set(tab.ws.id, owner.target)
-      post(tab, 'scope', { ...owner, path: path.relative(tab.ws.root, tab.file) })
+      await applyOwner(tab, owner, generation)
     })()
     try {
       await tab.checking
@@ -693,6 +720,11 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     }
     const dest = [...tabs.values()].find((t) => t.ws.id === ws.id && t.file === file)
     if (dest && jumps.get(k) === jump) {
+      if (jump.owner && jump.membership === indexFor(ws).membership &&
+          (dest.project !== jump.owner.project || dest.target !== jump.owner.target)) {
+        await applyOwner(dest, jump.owner, jump.membership)
+        post(dest, 'refresh', {})
+      }
       const selection = takeJump(dest)
       if (selection) post(dest, 'reveal', { range: selection })
     }

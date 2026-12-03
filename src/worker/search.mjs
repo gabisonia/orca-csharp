@@ -8,8 +8,12 @@ export function workspaceIndex(root, onRestore) {
     generation: 0,
     membership: 0,
     restoreVersion: 0,
+    owners: new Map(),
     invalidate(membership = false) {
-      if (membership) state.membership++
+      if (membership) {
+        state.membership++
+        state.owners.clear()
+      }
       state.generation++
       index = null
     },
@@ -56,7 +60,7 @@ export function workspaceIndex(root, onRestore) {
     // When native watching is unavailable, rebuild on the next search session.
   }
   state.refreshIfUnwatched = () => {
-    if (!watcher) state.invalidate()
+    if (!watcher) state.invalidate(true)
   }
   return state
 }
