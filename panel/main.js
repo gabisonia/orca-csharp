@@ -1,3 +1,4 @@
+import { taskOutput } from './tasks.js'
 import { quickOpen } from '../src/quick-open.js'
 const tree = document.querySelector('#tree')
 const picker = document.querySelector('#solution')
@@ -28,6 +29,7 @@ async function request(name, input, options) {
   return reply.value
 }
 
+const startTask = taskOutput(request, document.querySelector('#task-output'), () => model?.workspaceId)
 function remember(change) {
   request('treeState', { workspaceId: model.workspaceId, solution: model.solution, ...change }).catch(
     (error) => {
@@ -149,6 +151,19 @@ function render(focus = tree.contains(document.activeElement)) {
       label.textContent = row.label
       el.title = row.path || row.label
       el.append(arrow, icon, label)
+      if (row.kind === 'project' || row.kind === 'solution') {
+        const actions = document.createElement('span')
+        actions.className = 'tree-actions'
+        for (const [action, label] of [['restore', 'Restore']]) {
+          const button = document.createElement('button')
+          button.textContent = label
+          button.title = label + ' ' + row.path
+          button.onclick = event => { event.stopPropagation(); startTask(action, row.path) }
+          button.onkeydown = event => event.stopPropagation()
+          actions.append(button)
+        }
+        el.append(actions)
+      }
       const cache = row.kind === 'project' ? files : row.kind === 'dependencies' ? dependencies : null
       const projectPath = row.kind === 'project' ? row.path : row.project
       const projectState = state.expanded.has(row.key) && cache?.get(projectPath)
@@ -291,6 +306,7 @@ async function refresh(solution, workspaceId, force = false) {
     const input = solution === undefined ? { refresh: force } : { solution, workspaceId }
     const next = await request('solutions', input)
     if (current !== generation) return
+    if (model?.workspaceId !== next.workspaceId) document.querySelector('#task-output').hidden = true
     model = next
     setActiveFile(next.activeFile)
     files = new Map()

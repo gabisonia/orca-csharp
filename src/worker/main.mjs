@@ -14,6 +14,7 @@ import {
   solutionLayouts,
 } from './workspace.mjs'
 import { workspaceIndex, searchFiles } from './search.mjs'
+import { projectTasks } from './tasks.mjs'
 import { renameService } from './rename.mjs'
 import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
@@ -160,6 +161,12 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         return { error: e.message || String(e) }
       }
     })
+  const stopTasks = projectTasks({ register, workspace, explorers, openFile, onRestore(ws) {
+    indexFor(ws).restoreVersion++
+    for (const tab of tabs.values()) if (tab.ws.id === ws.id) post(tab, 'refresh', {})
+    const explorer = explorers.get(ws.id)
+    if (explorer) post(explorer, 'dependenciesChanged', { workspaceId: ws.id })
+  } })
   renameService({ register, tabs, binding, service, post })
   register('solutions', async ({ solution, workspaceId, refresh }, id) => {
     const ws = await workspace()
@@ -712,6 +719,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   })
   return () => {
     stopped = true
+    stopTasks()
     for (const task of preparing.values()) task.abort()
     for (const cache of indexes.values()) cache.close()
     for (const server of servers.values()) {
