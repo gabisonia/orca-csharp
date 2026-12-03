@@ -18,7 +18,7 @@ import { Roslyn } from './roslyn.mjs'
 export { Roslyn }
 
 const navigation = new Set(['definition', 'implementation', 'references'])
-const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'formatting'])
+const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'codeAction', 'formatting'])
 const toolDir = fileURLToPath(new URL('./server/', import.meta.url))
 let shutdown
 
@@ -464,6 +464,15 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const server = await service(tab)
     let result = await server.request(method, tab.uri, params, signal)
     if (revision !== tab.revision || tabs.get(id) !== tab) return null
+    if (method === 'codeAction') {
+      result = (result || []).flatMap(action => {
+        if (!action.edit || !(/\busing\b/i.test(action.title) || action.kind === 'quickfix' && action.isPreferred)) return []
+        const changes = action.edit.documentChanges || Object.entries(action.edit.changes || {}).map(
+          ([uri, edits]) => ({ textDocument: { uri }, edits }))
+        if (changes.length !== 1 || changes[0].textDocument?.uri !== tab.uri) return []
+        return [{ label: action.title, edits: changes[0].edits }]
+      })
+    }
     if (method === 'semanticTokens/range' && result)
       result = { data: result.data, legend: server.tokenLegend }
     if (navigation.has(method)) {
