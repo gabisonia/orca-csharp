@@ -216,12 +216,16 @@ async function complete(ctx) {
   }
   const typedDot = !ctx.explicit && member && from === ctx.pos
   const context = typedDot ? { triggerKind: 2, triggerCharacter: '.' } : { triggerKind: 1 }
-  const items = await feature('completion', { position: at(ctx.state.doc, ctx.pos), context }, abort.signal)
-  if (!items?.length || !current()) return null
+  const list = await feature('completion', { position: at(ctx.state.doc, ctx.pos), context }, abort.signal)
+  if (!list?.items?.length || !current()) return null
   return {
     from,
-    options: items.map((item) => ({
-      label: item.label,
+    validFor: member && !list.isIncomplete ? /^@?[\p{L}\p{Nl}\p{Nd}\p{M}\p{Pc}\p{Cf}]*$/u : undefined,
+    options: list.items.map((item) => ({
+      label: item.filterText || item.label,
+      displayLabel: item.filterText && item.filterText !== item.label ? item.label : undefined,
+      sortText: item.sortText || item.label,
+      boost: item.preselect ? 99 : 0,
       type: completionTypes[item.kind],
       detail:
         item.detail ||
@@ -238,16 +242,22 @@ async function complete(ctx) {
           return text ? document.createTextNode(text) : null
         }),
       apply(v, _, from, to) {
-        const doc = v.state.doc
+        const doc = ctx.state.doc
+        function mapped(edit) {
+          const change = editOf(doc, edit)
+          const delta = to - ctx.pos
+          return { ...change, from: change.from > ctx.pos ? change.from + delta : change.from,
+            to: change.to >= ctx.pos ? change.to + delta : change.to }
+        }
         const edit = item.textEdit
-          ? editOf(doc, item.textEdit)
+          ? mapped(item.textEdit)
           : { from, to, insert: item.insertText || item.label }
         if (item.insertTextFormat === 2) {
           snippet(edit.insert)(v, null, edit.from, edit.to)
           return
         }
         const changes = v.state.changes(
-          [edit, ...(item.additionalTextEdits || []).map((e) => editOf(doc, e))].sort(
+          [edit, ...(item.additionalTextEdits || []).map(mapped)].sort(
             (a, b) => a.from - b.from,
           ),
         )
@@ -710,7 +720,7 @@ async function start() {
         EditorState.transactionExtender.of(tr => restoresText(tr) && diagnosticCount(tr.startState)
           ? { effects: setDiagnosticsEffect.of([]) }
           : null),
-        autocompletion({ override: [complete], activateOnTypingDelay: 60 }),
+        autocompletion({ override: [complete], activateOnTypingDelay: 25 }),
         Prec.highest(
           keymap.of([
             {

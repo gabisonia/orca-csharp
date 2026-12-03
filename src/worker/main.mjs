@@ -487,7 +487,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         'label',
         'kind',
         'detail',
-        'labelDetails',
+        'labelDetails', 'sortText', 'filterText', 'preselect',
         'insertText',
         'textEdit',
         'additionalTextEdits',
@@ -496,13 +496,14 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       const items = Array.isArray(result) ? result : result?.items || []
       const batch = randomUUID()
       tab.completions = { batch, items, revision }
-      result = items.map((item, index) => {
+      const options = items.map((item, index) => {
         const row = Object.fromEntries(
           fields.filter((field) => field in item).map((field) => [field, item[field]]),
         )
         if (server.resolveCompletions) row.resolve = { batch, index }
         return row
       })
+      result = { items: options, isIncomplete: Boolean(result?.isIncomplete) }
     }
     // A solution-wide references list or global completion list can exceed the Orca bridge limit.
     const json = JSON.stringify(result ?? null)

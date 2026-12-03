@@ -353,14 +353,14 @@ test(
       character: original.split('\n')[4].indexOf('service.Greet') + 'service.'.length,
     }
     const completions = await feature('caller', 'completion', { position: member })
-    assert.ok(completions.some((c) => c.label === 'UnsavedGreeting'))
+    assert.ok(completions.items.some((c) => c.label === 'UnsavedGreeting'))
     const previous = runningServer
     previous.child.kill()
     for (let i = 0; i < 100 && !previous.closed; i++) await delay(25)
     assert.ok(posts.some((p) => p.event === 'disconnected'))
     let recovered = []
     for (let i = 0; i < 30 && !recovered.some((c) => c.label === 'UnsavedGreeting'); i++) {
-      recovered = await feature('caller', 'completion', { position: member })
+      recovered = (await feature('caller', 'completion', { position: member })).items
       if (!recovered.some((c) => c.label === 'UnsavedGreeting')) await delay(200)
     }
     assert.ok(
