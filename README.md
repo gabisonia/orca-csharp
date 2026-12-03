@@ -64,7 +64,7 @@ Right-click a symbol or open the **•••** menu for editor actions. A single
 
 Type a member prefix to filter dot suggestions. Roslyn provides ranking, filter text, and preselection. Complete member lists are reused while you type. A connected file gains semantic colors for namespaces, types, methods, properties, fields, and parameters. The outline includes nested types and overloaded signatures from the unsaved buffer.
 
-Use **Quick Fix** on an unresolved type to choose a namespace or on an unused import to remove it. Undo applies to the whole fix. **Rename Symbol** previews affected files and line numbers. Applying it edits connected buffers and saves changes to affected closed files. A read-only file or a change since preview requires a fresh preview.
+Use **Quick Fix** on an unresolved type to choose a namespace or on an unused import to remove it. Quick Fix also offers Roslyn actions for the caret or selected members, including implementing an interface, generating a constructor, and adding an applicable await. Undo applies to the whole fix. **Rename Symbol** previews affected files and line numbers. Applying it edits connected buffers and saves changes to affected closed files. A read-only file or a change since preview requires a fresh preview.
 
 ## Problems, build, and test
 

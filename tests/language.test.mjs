@@ -422,6 +422,30 @@ test(
       assert.notEqual(runningServer, before)
       assert.ok(report.items.some(d => d.code === 'CS0029'))
     })
+    await t.test('Quick Actions generate overloaded interface stubs, a constructor and await', async () => {
+      const cases = [
+        ['interface IRun { int Run(int x); int Run(string x); } class Demo : IRun {}', 'IRun', /implement interface$/i],
+        ['class Demo { private readonly int count; private readonly string label; }',
+          'private readonly int count; private readonly string label;', /generate constructor/i],
+        ['using System.Threading.Tasks; class Demo { async Task<int> Read() { return Task.FromResult(1); } }',
+          'Task.FromResult(1)', /await/i],
+      ]
+      for (const [source, selected, title] of cases) {
+        await sync('caller', source)
+        const from = source.lastIndexOf(selected)
+        const range = { start: { line: 0, character: from }, end: { line: 0, character: from + selected.length } }
+        const actions = await feature('caller', 'codeAction', { range, context: { diagnostics: [] } })
+        const action = actions.find(item => title.test(item.label))
+        assert.ok(action, selected + ' actions: ' + actions.map(item => item.label).join(', '))
+        let changed = source
+        for (const edit of action.edits.toSorted((a, b) => b.range.start.character - a.range.start.character))
+          changed = changed.slice(0, edit.range.start.character) + edit.newText + changed.slice(edit.range.end.character)
+        await sync('caller', changed)
+        const report = await feature('caller', 'diagnostic', {})
+        assert.deepEqual(report.items.filter(d => d.severity === 1).map(d => d.message), [], changed)
+        if (title.source.includes('constructor')) assert.match(changed, /Demo\(int count, string label\)/)
+      }
+    })
     await t.test('edited project membership invalidates the connected owner', async () => {
       const project = path.join(root, 'App/App.csproj')
       await writeFile(project, (await readFile(project, 'utf8')).replace('</Project>',

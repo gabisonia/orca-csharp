@@ -701,12 +701,13 @@ async function quickFix() {
   if (session.readOnly) return
   if (!bound) return connect(quickFix, 'Quick Fix')
   const doc = view.state.doc, rev = revision, binding = bound
-  const head = view.state.selection.main.head
+  const { from, to, head, empty } = view.state.selection.main
   const word = view.state.wordAt(head)
   const report = await feature('diagnostic')
   if (revision !== rev || bound !== binding) return
-  const diagnostics = (report?.items || []).filter(d => offset(doc, d.range.start) <= head && head <= offset(doc, d.range.end))
-  const range = diagnostics[0]?.range || { start: at(doc, word?.from ?? head), end: at(doc, word?.to ?? head) }
+  const diagnostics = (report?.items || []).filter(d => offset(doc, d.range.start) <= to && from <= offset(doc, d.range.end))
+  const range = empty ? diagnostics[0]?.range || { start: at(doc, word?.from ?? head), end: at(doc, word?.to ?? head) }
+    : { start: at(doc, from), end: at(doc, to) }
   const fixes = await feature('codeAction', { range, context: { diagnostics } })
   if (!fixes || revision !== rev || bound !== binding) return
   const unused = diagnostics.find(d => String(d.code) === 'CS8019')
@@ -715,9 +716,9 @@ async function quickFix() {
     const last = offset(doc, unused.range.end)
     const wholeLine = row.text.trim() === doc.sliceString(offset(doc, unused.range.start), last).trim()
     const removal = wholeLine ? { start: at(doc, row.from), end: at(doc, Math.min(doc.length, row.to + 1)) } : unused.range
-    fixes.splice(0, fixes.length, { label: 'Remove unnecessary using', edits: [{ range: removal, newText: '' }] })
+    fixes.unshift({ label: 'Remove unnecessary using', edits: [{ range: removal, newText: '' }] })
   }
-  if (!fixes.length) return status('No import fixes at the caret.')
+  if (!fixes.length) return status('No Quick Actions available here.')
   picker('Quick Fix', fixes, (fix, step) => {
     if (revision !== rev || bound !== binding || session.readOnly) throw Error('The document changed. Request Quick Fix again.')
     step.finish()

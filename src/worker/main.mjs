@@ -641,10 +641,10 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     }
     if (method === 'codeAction') {
       result = (result || []).flatMap(action => {
-        if (!action.edit || !(/^(?:using\s+.+;|remove unnecessary usings?)$/i.test(action.title) || action.kind === 'quickfix' && action.isPreferred)) return []
+        if (!action.edit || action.disabled) return []
         const changes = action.edit.documentChanges || Object.entries(action.edit.changes || {}).map(
           ([uri, edits]) => ({ textDocument: { uri }, edits }))
-        if (changes.length !== 1 || changes[0].textDocument?.uri !== tab.uri) return []
+        if (changes.length !== 1 || changes[0].textDocument?.uri !== tab.uri || !changes[0].edits?.length) return []
         return [{ label: action.title, edits: changes[0].edits }]
       })
     }
