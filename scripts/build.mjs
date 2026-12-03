@@ -85,6 +85,11 @@ const notices = [
 ]
 for (const pkg of [...packages].sort()) {
   const license = (await readdir(pkg)).find((f) => /^licen[cs]e(\.|$)/i.test(f))
+  // saxes 6.0.0 omits its upstream LICENSE from the npm tarball.
+  if (!license && pkg.endsWith('/saxes')) {
+    notices.push('saxes\n\n' + await readFile('scripts/licenses/saxes-LICENSE', 'utf8'))
+    continue
+  }
   if (!license) throw Error('Missing license for ' + pkg)
   notices.push(pkg.replace('node_modules/', '') + '\n\n' + (await readFile(path.join(pkg, license), 'utf8')))
 }

@@ -1,16 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, chmod, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
-import { createWorker } from '../dist/csharp/worker.mjs'
 import { dotnet, run } from '../src/worker/workspace.mjs'
 
-const server = fileURLToPath(new URL('../dist/csharp/server', import.meta.url))
 const fixture = fileURLToPath(new URL('./fixture', import.meta.url))
-const dist = fileURLToPath(new URL('../dist/csharp', import.meta.url))
+const dist = process.env.CSHARP_BENCH_PACKAGE ? path.resolve(process.env.CSHARP_BENCH_PACKAGE) : fileURLToPath(new URL('../dist/csharp', import.meta.url))
+const { createWorker } = await import(pathToFileURL(path.join(dist, 'worker.mjs')))
+const server = path.join(dist, 'server')
 
 test(
   'Solution Explorer opens Orca tabs and Roslyn popups follow the caret and keyboard',
@@ -20,6 +20,14 @@ test(
     t.after(() => rm(root, { recursive: true, force: true }))
     await cp(fixture, root, { recursive: true, filter: (p) => !['bin', 'obj'].includes(path.basename(p)) })
     await writeFile(path.join(root, 'Shared.cs'), 'class Shared {}')
+    await writeFile(path.join(root, 'Core/Catalog.cs'), [
+      'namespace Demo { public static class Names { public static int OldMember = 1; } }',
+      'namespace First { public class Book {} } namespace Second { public class Book {} }',
+      ...Array.from({ length: 106 }, (_, i) => 'namespace Catalog { class Entry' + i + ' { void PageMarker() {} } }'),
+    ].join('\n'))
+    const peerPath = path.join(root, 'App/Peer.cs')
+    const peer = 'class Peer { int Seen() => Demo.Names.OldMember; } class Other { public int OldMember; }'
+    await writeFile(peerPath, peer)
     const coreProject = path.join(root, 'Core/Core.csproj')
     await writeFile(
       coreProject,
@@ -98,6 +106,14 @@ test(
     t.after(stop)
     let dependencyRequests = 0
     let failProjectLoad
+    let holdResponse
+    function delayNextResponse(predicate) {
+      let notify, release
+      const ready = new Promise(resolve => { notify = resolve })
+      const gate = new Promise(resolve => { release = resolve })
+      holdResponse = { predicate, notify, gate }
+      return { ready, release }
+    }
     await page.exposeBinding('request', async ({ frame }, name, data) => {
       if (name === 'projectDependencies') dependencyRequests++
       if (name === 'projectFiles' && failProjectLoad) {
@@ -109,7 +125,11 @@ test(
       // Exercise typing into a fresh tab before background preparation connects it.
       if (frame.name() === 'App/Caller.cs' && name === 'prepare' && data.warm) return { value: null }
       assert.deepEqual(data, JSON.parse(JSON.stringify(data)), 'Orca requires JSON-safe request inputs')
-      return handlers.get(name)(data, { panel: { id: frame.name() }, signal: AbortSignal.timeout(60000) })
+      const held = holdResponse?.predicate(name, data) && holdResponse
+      if (held) holdResponse = null
+      const reply = await handlers.get(name)(data, { panel: { id: frame.name() }, signal: AbortSignal.timeout(60000) })
+      if (held) { held.notify(); await held.gate }
+      return reply
     })
     await page.addInitScript(
       ({ texts, typography }) => {
@@ -243,6 +263,32 @@ test(
       range: { start: { line, character: dot }, end: { line, character: dot + '.Greet'.length } },
     }), { line, dot })
     const restoreCaller = () => callerTab.evaluate(text => window.replaceText(text), code)
+    if (process.env.CSHARP_BENCH_PACKAGE) {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await selectMember()
+        await callerTab.evaluate(() => {
+          document.addEventListener('keydown', () => {
+            const start = performance.now()
+            window.memberLatency = new Promise(resolve => {
+              function frame() {
+                const visible = [...document.querySelectorAll('.cm-tooltip-autocomplete [role=option]')]
+                  .some(el => el.textContent.includes('Greet') && el.getClientRects().length)
+                if (visible) resolve(Math.round(performance.now() - start))
+                else requestAnimationFrame(frame)
+              }
+              requestAnimationFrame(frame)
+            })
+          }, { once: true, capture: true })
+        })
+        await page.keyboard.type('.')
+        await callerTab.getByRole('option', { name: /Greet/ }).first().waitFor()
+        const latency = await callerTab.evaluate(() => window.memberLatency)
+        t.diagnostic('LATENCY ' + (attempt ? 'warm' : 'cold') + ' ' + latency)
+        await page.keyboard.press('Escape')
+        await restoreCaller()
+      }
+      return
+    }
     await t.test('typing a dot opens Roslyn members on a fresh tab and typing a prefix narrows them', async () => {
       await selectMember()
       await page.keyboard.type('.')
@@ -470,6 +516,116 @@ test(
     )
     assert.equal(await caller.locator('.cm-scroller').evaluate((el) => getComputedStyle(el).fontSize), '17px')
     assert.equal(await caller.locator('.cm-lineWrapping').count(), 0)
+    await t.test('semantic symbols, live outline, import fixes and pagination', async () => {
+      const sample = 'using System.Text;\nnamespace Area;\nclass Box { int field; public int Size => field; ' +
+        'class Inner { void Read(int parameter) {} void Read(string parameter) {} } Book Missing; }'
+      await caller.evaluate(text => window.replaceText(text), sample)
+      for (const kind of ['namespace','class','method','property','field','parameter'])
+        await caller.locator('.cs-sem-' + kind).first().waitFor()
+      for (const theme of ['dark','light']) {
+        await caller.evaluate(mode => document.documentElement.className = mode, theme)
+        const colors = await caller.evaluate(() => ['namespace','class','method','property','field','parameter']
+          .map(k => getComputedStyle(document.querySelector('.cs-sem-' + k)).color))
+        assert.equal(new Set(colors).size, 6)
+      }
+      const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+      const editor = caller.locator('.cm-content')
+      const staleColors = delayNextResponse((name, data) => name === 'feature' && data.method === 'semanticTokens/range')
+      await caller.evaluate(() => {
+        const start = { line: 0, character: 0 }
+        window.events.reveal({ range: { start, end: start } })
+      })
+      await page.keyboard.insertText('// inserted line\n')
+      await staleColors.ready
+      await editor.press(mod + '+z')
+      await caller.locator('.cs-sem-namespace').filter({ hasText: /^Area$/ }).waitFor()
+      staleColors.release()
+      await caller.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.ok(await caller.locator('.cs-sem-namespace').filter({ hasText: /^Area$/ }).isVisible())
+      await editor.press(mod + '+Shift+o')
+      const filter = caller.getByRole('textbox', { name: 'Filter symbols in this file' })
+      await filter.fill('Read(string')
+      await caller.locator('#items button').filter({ hasText: 'Inner' }).waitFor()
+      await filter.press('Enter')
+      assert.equal(await caller.evaluate(() => getSelection().toString()), 'Read')
+      async function fixAt(token) {
+        const pos = sample.indexOf(token) + 1
+        const lines = sample.slice(0, pos).split('\n')
+        await caller.evaluate(start => window.events.reveal({ range: { start, end: start } }),
+          { line: lines.length - 1, character: lines.at(-1).length })
+        await editor.press(mod + '+.')
+      }
+      await fixAt('Book')
+      await caller.locator('#items button').filter({ hasText: /using First/ }).waitFor()
+      await caller.locator('#items button').filter({ hasText: /using Second/ }).click()
+      assert.match(await editor.innerText(), /using Second;/)
+      await editor.press(mod + '+z')
+      await fixAt('System.Text')
+      await caller.getByRole('button', { name: 'Remove unnecessary using' }).click()
+      assert.doesNotMatch(await editor.innerText(), /using System.Text/)
+      await editor.press(mod + '+z')
+      assert.match(await editor.innerText(), /using System.Text/)
+      await caller.getByRole('button', { name: 'Quick Open', exact: true }).click()
+      const query = caller.getByRole('combobox')
+      await query.fill('#PageMarker')
+      await caller.getByRole('button', { name: 'Show more results' }).click()
+      assert.equal(await caller.getByRole('option').count(), 106)
+      await query.fill('#Catalog.Entry71.PageMarker')
+      await caller.waitForFunction(() => document.querySelectorAll('#quick-results [role=option]').length === 1)
+      assert.match(await caller.getByRole('option').innerText(), /Entry71/)
+      for (const offset of [0, 100]) {
+        const pending = delayNextResponse((name, data) => name === 'search' && data.query === '#PageMarker' && data.offset === offset)
+        await query.fill('#PageMarker')
+        if (offset) await caller.getByRole('button', { name: 'Show more results' }).click()
+        await pending.ready
+        await query.fill('#Catalog.Entry71.PageMarker')
+        await caller.getByRole('option').filter({ hasText: /Entry71/ }).waitFor()
+        pending.release()
+        await caller.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert.equal(await caller.getByRole('option').count(), 1)
+      }
+      await query.press('Escape')
+      await caller.evaluate(text => window.replaceText(text), code)
+    })
+    await t.test('F2 previews live and saved files and rejects conflicts before applying', async () => {
+      const sample = 'public class Caller { int Read() => Demo.Names.OldMember; }'
+      await caller.evaluate(text => window.replaceText(text), sample)
+      const editor = caller.locator('.cm-content')
+      async function preview() {
+        const position = { line: 0, character: sample.indexOf('OldMember') + 2 }
+        await caller.evaluate(start => window.events.reveal({ range: { start, end: start } }), position)
+        await editor.press('F2')
+        await caller.getByLabel('New name').fill('NewMember')
+        await caller.getByRole('button', { name: 'Preview', exact: true }).click()
+        await caller.getByRole('button', { name: 'Apply Rename' }).waitFor()
+        assert.match(await caller.locator('#rename-files').innerText(), /Peer.cs/)
+        assert.match(await caller.locator('#rename-files').innerText(), /Core\/Catalog.cs/)
+      }
+      await preview()
+      await caller.getByRole('button', { name: 'Cancel', exact: true }).click()
+      assert.equal(await readFile(peerPath, 'utf8'), peer)
+      await preview()
+      await chmod(peerPath, 0o444)
+      try {
+        await caller.getByRole('button', { name: 'Apply Rename' }).click()
+        await caller.locator('#rename-status').filter({ hasText: /Peer.cs/ }).waitFor()
+        assert.match(await editor.innerText(), /OldMember/)
+      } finally { await chmod(peerPath, 0o644) }
+      await caller.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await preview()
+      await writeFile(peerPath, peer + ' ')
+      await caller.getByRole('button', { name: 'Apply Rename' }).click()
+      await caller.locator('#rename-status').filter({ hasText: /Peer.cs/ }).waitFor()
+      await caller.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await writeFile(peerPath, peer)
+      await preview()
+      await caller.getByRole('button', { name: 'Apply Rename' }).click()
+      await caller.locator('#rename').waitFor({ state: 'hidden' })
+      assert.match(await editor.innerText(), /NewMember/)
+      assert.match(await readFile(peerPath, 'utf8'), /Names.NewMember.*Other.*OldMember/)
+      assert.equal(await readFile(path.join(root, 'App/Caller.cs'), 'utf8'), code)
+      await caller.evaluate(text => window.replaceText(text), code)
+    })
     workspaceId = 'app'
     await panel.evaluate(() => window.events['workspace.changed']({ context: { workspaceId: 'app' } }))
     await item('App').waitFor()
@@ -523,6 +679,54 @@ test(
     await script.locator('.cm-content').press('End')
     await page.keyboard.insertText(' // standalone')
     assert.match(await script.locator('.cm-content').textContent(), /standalone/)
+    async function openTool(name) {
+      await page.evaluate(name => {
+        const f = document.createElement('iframe')
+        f.name = name
+        f.src = '/' + name + '/index.html'
+        document.querySelectorAll('main iframe').forEach(el => { el.hidden = true })
+        document.querySelector('main').append(f)
+      }, name)
+      await page.frameLocator('iframe[name="' + name + '"]').locator('h1').waitFor()
+      return page.frame({ name })
+    }
+    await t.test('Problems lists current buffers by severity and navigates to a diagnostic', async () => {
+      await caller.evaluate(text => window.replaceText('#warning CallerNotice\n' + text.replace('service.Greet', 'service.MissingProblem')), code)
+      await contract.evaluate(text => window.replaceText('#warning ContractNotice\n' + text), texts['Core/IGreeting.cs'])
+      const problems = await openTool('problems')
+      const diagnostic = problems.getByRole('button', { name: /MissingProblem/ })
+      await diagnostic.waitFor()
+      await problems.getByRole('button', { name: /ContractNotice/ }).waitFor()
+      await problems.getByRole('heading', { name: 'Warning', exact: true }).first().waitFor()
+      await diagnostic.click()
+      await caller.waitForFunction(() => getSelection().toString() === 'MissingProblem')
+      await caller.evaluate(text => window.replaceText(text), code)
+      await diagnostic.waitFor({ state: 'detached' })
+      await contract.evaluate(() => window.request('close', {}))
+      await problems.getByRole('button', { name: /ContractNotice/ }).waitFor({ state: 'detached' })
+    })
+    await t.test('Explorer restores and builds the selected solution and Test Explorer runs a single test', async () => {
+      await item('Greetings.slnx').focus()
+      const output = panel.locator('#task-output h2')
+      await item('Greetings.slnx').getByRole('button', { name: 'Restore', exact: true }).click()
+      await output.filter({ hasText: /Restore.*Greetings.slnx.*passed/ }).waitFor()
+      await writeFile(peerPath, peer.replace('Names.OldMember', 'Names.BuildFailure'))
+      await item('Greetings.slnx').getByRole('button', { name: 'Build', exact: true }).click()
+      await output.filter({ hasText: /Build saved files.*Greetings.slnx.*failed/ }).waitFor()
+      await panel.locator('#task-output button').filter({ hasText: /Peer.cs.*CS0117/ }).waitFor()
+      await cp(new URL('./vstest-fixture/', import.meta.url), path.join(root, 'Tests'), { recursive: true })
+      await panel.getByRole('button', { name: 'Refresh Solution Explorer' }).click()
+      await item('Suite').waitFor()
+      const testPanel = await openTool('testing')
+      await testPanel.getByLabel('Project', { exact: true }).selectOption('Tests/Suite.csproj')
+      await testPanel.getByRole('button', { name: 'Discover tests' }).click()
+      await testPanel.getByRole('button', { name: 'Demo.Checks.Works', exact: true }).click()
+      await testPanel.getByRole('button', { name: /Passed · Demo.Checks.Works/ }).waitFor()
+      for (const mode of ['light','dark']) {
+        await testPanel.evaluate(mode => document.documentElement.className = mode, mode)
+        assert.ok(await testPanel.getByRole('button', { name: /Passed · Demo.Checks.Works/ }).isVisible())
+      }
+    })
     assert.deepEqual(errors, [])
   },
 )

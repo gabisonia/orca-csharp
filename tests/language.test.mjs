@@ -346,7 +346,7 @@ test(
     )
     await sync(
       'interface',
-      texts.interface.replace('string Greet', 'string UnsavedGreeting();\n    string Greet'),
+      texts.interface.replace('string Greet', 'string GreetAsync();\n    string UnsavedGreeting();\n    string Greet'),
     )
     const member = {
       line: 4,
@@ -354,6 +354,21 @@ test(
     }
     const completions = await feature('caller', 'completion', { position: member })
     assert.ok(completions.items.some((c) => c.label === 'UnsavedGreeting'))
+    await t.test('Roslyn supplies reusable ranked member lists for dot and conditional access', async () => {
+      for (const access of ['.', '?.']) {
+        await sync('caller', original.replace('service.Greet', 'service' + access))
+        const response = await feature('caller', 'completion', {
+          position: { line: member.line, character: member.character + access.length - 1 },
+          context: { triggerKind: 2, triggerCharacter: '.' },
+        })
+        assert.equal(response.isIncomplete, false)
+        const pair = response.items.filter(item => ['Greet', 'GreetAsync'].includes(item.label))
+        assert.equal(pair.length, 2)
+        assert.ok(pair.every(item => item.filterText && item.sortText && typeof item.preselect === 'boolean'))
+        assert.match(JSON.stringify(await call('caller', 'completionInfo', pair.find(i => i.label === 'Greet').resolve)), /Greet|greeting/i)
+      }
+      await sync('caller', original)
+    })
     const previous = runningServer
     previous.child.kill()
     for (let i = 0; i < 100 && !previous.closed; i++) await delay(25)

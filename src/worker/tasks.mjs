@@ -1,6 +1,7 @@
 import path from 'node:path'
 import os from 'node:os'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { testResults } from './test-results.mjs'
 import { createInterface } from 'node:readline'
 import { spawn } from 'node:child_process'
@@ -45,7 +46,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     if (action === 'discover') args.push('--list-tests')
     let directory
     if (action === 'test') {
-      directory = await mkdtemp(path.join(os.tmpdir(), 'orca-vstest-'))
+      directory = mkdtempSync(path.join(os.tmpdir(), 'orca-vstest-'))
       args.push('--logger', 'trx', '--results-directory', directory)
       if (test) {
         const exact = test.replace(/[\\()&|=!~]/g, c => '\\' + c)
@@ -90,6 +91,9 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       try {
         if (directory) {
           run.tests = await testResults(directory)
+          const known = discoveries.get(key) || new Set()
+          for (const result of run.tests) known.add(result.name)
+          discoveries.set(key, known)
           if (test && !run.cancelled && !run.tests.length) { append('No matching test ran.'); code = 1 }
         }
         if (action === 'discover' && code === 0 && !run.cancelled) {

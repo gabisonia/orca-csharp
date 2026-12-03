@@ -1,6 +1,6 @@
 # C# for Orca
 
-A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. A local Roslyn language server provides completion, signature help, diagnostics, formatting, and navigation.
+A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. Roslyn supplies semantic highlighting, IntelliSense, import fixes, symbol rename, and navigation. Orca also provides panels for open-file diagnostics and VSTest.
 
 ![Peek References showing the callers of a C# method, with Solution Explorer on the right](docs/peek-references.png)
 
@@ -33,11 +33,11 @@ The first tab in a solution starts Roslyn and prepares its declaration index. Ot
 
 ## Quick Open
 
-Click the magnifier in the editor or Solution Explorer. Type a filename or part of its path to search the open folder. Type `#` followed by a type or member name to search the active solution. Results show the declaring type or namespace and the file path. For broad symbol queries, refine the name to narrow the first 100 results. Use the arrow keys to select a result and Enter to open it.
+Click the magnifier in the editor or Solution Explorer. Type a filename or part of its path to search the open folder. Type `#` followed by a type or member name to search the active solution. Results show the declaring type or namespace and the file path. Use a qualified query such as `#Billing.Invoice.Save` to distinguish same-named declarations. Select **Show more results** to continue past the first 100 matches. Use the arrow keys to select a result and Enter to open it.
 
-![Quick Open showing three Greet methods with their declaring types and paths](docs/quick-open.png)
+![Quick Open showing Greet declarations with their declaring types and paths](docs/quick-open.png)
 
-Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. If Roslyn underlines types from referenced projects in a fresh checkout, run `dotnet restore <project-or-solution>` in the workspace. The editor reloads the restored references and checks open buffers again, including unsaved edits. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
+Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. If Roslyn underlines types from referenced projects in a fresh checkout, select the project or solution in Solution Explorer and choose **Restore**. The editor reloads the restored references and checks open buffers again, including unsaved edits. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
 
 ## Editor shortcuts
 
@@ -46,6 +46,9 @@ In a C# project file, type `.` or `?.` after a receiver to see its available mem
 | Action | Shortcut |
 | --- | --- |
 | Complete at cursor | Ctrl+Space |
+| Quick Fix at the caret | Cmd/Ctrl+. |
+| Rename Symbol | F2 |
+| Go to Symbol in File | Cmd/Ctrl+Shift+O |
 | Quick Open from the editor | Cmd/Ctrl+P |
 | Go to definition | F12 or Cmd/Ctrl+click |
 | Peek definition | Alt+F12 |
@@ -57,9 +60,17 @@ In a C# project file, type `.` or `?.` after a receiver to see its available mem
 
 Right-click a symbol or open the **•••** menu for editor actions. A single definition or implementation opens at its exact source range. Multiple implementations open inline, grouped by source file with their declaring type and line number. Up and Down preview the selected result. Click or press Enter to jump, or Escape to return to the editor. Peek Definition opens the preview even for a single result.
 
-## Feature coverage
+## Editing and refactoring
 
-The plugin covers source navigation, Solution Explorer, completion, hover and signature help, diagnostics, formatting, and commenting. Rename Symbol, lightbulb code actions, test discovery, debugging, and NuGet management are outside the current release.
+Type a member prefix to filter dot suggestions. Roslyn provides ranking, filter text, and preselection. Complete member lists are reused while you type. A connected file gains semantic colors for namespaces, types, methods, properties, fields, and parameters. The outline includes nested types and overloaded signatures from the unsaved buffer.
+
+Use **Quick Fix** on an unresolved type to choose a namespace or on an unused import to remove it. Undo applies to the whole fix. **Rename Symbol** previews affected files and line numbers. Applying it edits connected buffers and saves changes to affected closed files. A read-only file or a change since preview requires a fresh preview.
+
+## Problems, build, and test
+
+- **Problems** groups diagnostics for open C# buffers by file and severity. Select one to open its source range.
+- In **Solution Explorer**, select a project or solution row and choose **Restore** or **Build**. The output shows the target and command status. Build reads saved files. Click a compiler diagnostic to open its location, or choose **Cancel** while a command is running.
+- In **Test Explorer**, select a VSTest-compatible project and choose **Discover tests**. Click a test to run it, or use **Run project tests**. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
 
 ## Development
 
@@ -74,6 +85,17 @@ orca plugin check ./dist/csharp --json
 ```
 
 The tests exercise the packaged editor and worker against a two-project .NET fixture. To capture both palettes at normal and narrow widths, run `CSHARP_CAPTURE=1 npm test` in a POSIX shell. Screenshots are saved in `.orca/shots/`.
+
+### Dot completion latency
+
+The benchmark times a dot keystroke in `App/Caller.cs` until the first animation frame with a visible `Greet` suggestion. On the same machine and two-project fixture, five alternating runs per version produced five first-use samples and 25 warm samples per version. First use includes starting Roslyn.
+
+| Package | First-use median | First-use p95 | Warm median | Warm p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 0.3.6 | 2,471 ms | 2,476 ms | 85 ms | 121 ms |
+| 0.13.0 | 2,425 ms | 2,458 ms | 46 ms | 73 ms |
+
+To measure a built package, run `CSHARP_BENCH_PACKAGE=dist/csharp node --test tests/explorer.test.mjs`. Each run prints one first-use measurement and five warm measurements.
 
 ## License
 

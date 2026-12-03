@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { access, constants, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { access, chmod, constants, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { resolveFile } from './workspace.mjs'
 
 function changedText(text, edits) {
@@ -48,6 +48,8 @@ export function renameService({ register, tabs, binding, service, post }) {
     if (tab.revision !== revision || !/^@?[_\p{L}][\p{L}\p{M}\p{Nd}\p{Pc}\p{Cf}]*$/u.test(newName))
       throw Error('Choose a valid C# identifier in the current document.')
     const server = await service(tab)
+    const revisions = new Map([...tabs.values()].filter(t => t.ws.root === tab.ws.root)
+      .map(t => [t.file, { id: t.id, revision: t.revision }]))
     const result = await server.request('rename', tab.uri, { position, newName }, signal)
     if (tab.revision !== revision) throw Error('The active document changed.')
     const rows = result?.documentChanges || Object.entries(result?.changes || {}).map(([uri, edits]) => ({ textDocument: { uri }, edits }))
@@ -57,6 +59,9 @@ export function renameService({ register, tabs, binding, service, post }) {
       const rel = path.relative(tab.ws.root, fileURLToPath(textDocument.uri))
       const file = await resolveFile(tab.ws.root, rel, /\.csx?$/i)
       const live = liveFile(file, tab.ws)
+      const snapshot = revisions.get(file)
+      if (snapshot?.id !== live?.id || snapshot?.revision !== live?.revision)
+        throw Error('File changed: ' + rel)
       if (live && live.group !== tab.group && live.text !== server.documents.get(textDocument.uri)?.text)
         throw Error(rel + ' is open in another project context.')
       const disk = await readFile(file, 'utf8')
@@ -86,18 +91,20 @@ export function renameService({ register, tabs, binding, service, post }) {
       for (const f of plan.files) {
         await check(f)
         if (f.live) {
-          await editor(f.live, { token, phase: 'prepare', revision: f.revision })
           locked.push(f)
+          await editor(f.live, { token, phase: 'prepare', revision: f.revision })
         } else {
           f.temp = f.file + '.' + randomUUID() + '.tmp'
-          await writeFile(f.temp, f.after, { flag: 'wx', mode: (await stat(f.file)).mode })
+          const mode = (await stat(f.file)).mode
+          await writeFile(f.temp, f.after, { flag: 'wx', mode })
           staged.push(f)
+          await chmod(f.temp, mode)
         }
       }
       for (const f of plan.files) await check(f)
       for (const f of plan.files) {
         if (f.live) await editor(f.live, { token, phase: 'apply', edits: f.edits })
-        else await rename(f.temp, f.file)
+        else { await check(f); await rename(f.temp, f.file) }
         saved.push(f)
       }
     } catch (error) {

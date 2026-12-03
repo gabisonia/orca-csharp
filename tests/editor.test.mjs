@@ -19,7 +19,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
-  let implementationReply, targetsReply
+  let implementationReply, targetsReply, completionReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Copy/Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
@@ -52,6 +52,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
           synced.set(file, input.text)
           return null
         case 'feature':
+          if (input.method === 'completion') return completionReply?.(input) || null
           if (input.method === 'definition')
             return [{ path: 'Target.cs', range, preview: files['Target.cs'] }]
           if (input.method === 'implementation') return implementationReply(input.params.position)
@@ -153,6 +154,44 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
     assert.deepEqual(positions, [{ line: 0, character: offset + 2 }])
     assert.ok((await caller.locator('#crumbs').getAttribute('title')).endsWith('Greetings.slnx'))
     await caller.getByRole('button', { name: 'Close', exact: true }).click()
+  })
+  await t.test('ranked dot completion filters locally and incomplete lists re-query', async () => {
+    const source = 'class C { void M() { service } }'
+    const pos = source.indexOf('service') + 7
+    let requests = 0, incomplete = false
+    completionReply = () => {
+      requests++
+      return { isIncomplete: incomplete, items: [
+        { label: 'Paint', sortText: '02', filterText: 'DrawColor' },
+        { label: 'Draw', sortText: '01', preselect: true },
+      ] }
+    }
+    async function trigger() {
+      await caller.evaluate(({ source, pos }) => {
+        window.replace(source, false)
+        const start = { line: 0, character: pos }
+        window.events.reveal({ range: { start, end: start } })
+      }, { source, pos })
+      await editor.press('.')
+      await caller.getByRole('option', { name: /Paint/ }).waitFor()
+    }
+    await trigger()
+    assert.match(await caller.locator('[role="option"][aria-selected="true"]').innerText(), /Draw/)
+    const count = requests
+    await editor.pressSequentially('DrawC')
+    await caller.getByRole('option', { name: /^Draw$/ }).waitFor({ state: 'detached' })
+    assert.equal(requests, count)
+    await caller.getByRole('option', { name: /Paint/ }).click()
+    assert.match(await editor.innerText(), /service\.Paint/)
+    incomplete = true
+    await trigger()
+    const before = requests
+    await editor.press('D')
+    for (let i = 0; i < 80 && requests === before; i++) await new Promise(resolve => setTimeout(resolve, 25))
+    assert.ok(requests > before)
+    await editor.press('Escape')
+    completionReply = null
+    await caller.evaluate(text => window.replace(text, false), files['Caller.cs'])
   })
   await editor.press('Home')
   await editor.press(process.platform === 'darwin' ? 'Meta+/' : 'Control+/')

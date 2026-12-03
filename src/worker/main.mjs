@@ -478,15 +478,21 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (revision !== tab.revision) return null
     await checkMembership(tab)
     const server = await service(tab)
-    let result = await server.request(method, tab.uri, params, signal)
+    const memberList = method === 'completion' && params.context?.triggerCharacter === '.'
+    let result = memberList
+      ? await server.sendRequest('orca/memberCompletion', { ...params, textDocument: { uri: tab.uri } }, signal)
+      : await server.request(method, tab.uri, params, signal)
     if (revision !== tab.revision || tabs.get(id) !== tab) return null
     if (method === 'diagnostic' && Array.isArray(result?.items)) {
-      tab.problems = result.items
-      problemsChanged(tab.ws)
+      if (JSON.stringify(tab.problems) !== JSON.stringify(result.items)) {
+        tab.problems = result.items
+        tab.problemVersion = (tab.problemVersion || 0) + 1
+        problemsChanged(tab.ws)
+      }
     }
     if (method === 'codeAction') {
       result = (result || []).flatMap(action => {
-        if (!action.edit || !(/\busing\b/i.test(action.title) || action.kind === 'quickfix' && action.isPreferred)) return []
+        if (!action.edit || !(/^(?:using\s+.+;|remove unnecessary usings?)$/i.test(action.title) || action.kind === 'quickfix' && action.isPreferred)) return []
         const changes = action.edit.documentChanges || Object.entries(action.edit.changes || {}).map(
           ([uri, edits]) => ({ textDocument: { uri }, edits }))
         if (changes.length !== 1 || changes[0].textDocument?.uri !== tab.uri) return []
@@ -526,12 +532,12 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       ]
       const items = Array.isArray(result) ? result : result?.items || []
       const batch = randomUUID()
-      tab.completions = { batch, items, revision }
+      tab.completions = { batch, items, revision, memberList }
       const options = items.map((item, index) => {
         const row = Object.fromEntries(
           fields.filter((field) => field in item).map((field) => [field, item[field]]),
         )
-        if (server.resolveCompletions) row.resolve = { batch, index }
+        if (memberList || server.resolveCompletions) row.resolve = { batch, index }
         return row
       })
       result = { items: options, isIncomplete: Boolean(result?.isIncomplete) }
@@ -629,8 +635,9 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   register('completionInfo', async ({ batch, index }, id) => {
     const tab = binding(id)
     const list = tab.completions
-    if (!list || batch !== list.batch || list.revision !== tab.revision || !list.items[index]) return null
+    if (!list || batch !== list.batch || (!list.memberList && list.revision !== tab.revision) || !list.items[index]) return null
     const server = await service(tab)
+    if (list.memberList) return server.sendRequest('orca/memberInfo', list.items[index].data)
     const item = await server.rpc.sendRequest('completionItem/resolve', list.items[index])
     return { detail: item.detail || '', documentation: item.documentation || '' }
   })
@@ -700,15 +707,15 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const all = []
     for (const tab of tabs.values()) if (tab.ws.id === ws.id) {
       tab.problems?.forEach((p, index) => all.push({ id: tab.id, path: path.relative(ws.root, tab.file),
-        revision: tab.revision, index, line: p.range.start.line, severity: p.severity || 3, message: p.message.slice(0, 1000) }))
+        revision: tab.revision, report: tab.problemVersion, index, line: p.range.start.line, severity: p.severity || 3, message: p.message.slice(0, 1000) }))
     }
     all.sort((a,b) => a.path.localeCompare(b.path) || a.severity - b.severity || a.line - b.line)
     return { workspaceId: ws.id, items: all.slice(offset, offset + 40), more: offset + 40 < all.length }
   })
-  register('openProblem', async ({ workspaceId, id, revision, index }) => {
+  register('openProblem', async ({ workspaceId, id, revision, report, index }) => {
     const ws = await workspace(), target = tabs.get(id)
     const p = target?.problems?.[index]
-    if (ws.id !== workspaceId || target?.ws.id !== ws.id || target.revision !== revision || !p)
+    if (ws.id !== workspaceId || target?.ws.id !== ws.id || target.revision !== revision || target.problemVersion !== report || !p)
       throw Error('This diagnostic has changed.')
     return openFile(ws, path.relative(ws.root, target.file), p.range, { target: target.target })
   })

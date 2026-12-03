@@ -15,7 +15,7 @@ open CSharpLanguageServer.Types
 let handle (context: RequestContext) (p: WorkspaceSymbolParams) = async {
     let! folders = context.GetWorkspaceFolderList()
     let! ct = Async.CancellationToken
-    let matches = ResizeArray<bool * SymbolInformation>()
+    let matches = ResizeArray<int * SymbolInformation>()
     let split = p.Query.LastIndexOf('.')
     let qualifier, name = if split < 0 then "", p.Query else p.Query.Substring(0, split), p.Query.Substring(split + 1)
     for folder in folders do
@@ -33,7 +33,11 @@ let handle (context: RequestContext) (p: WorkspaceSymbolParams) = async {
                 for item in SymbolInformation.fromSymbol toUri SymbolDisplayFormat.MinimallyQualifiedFormat symbol do
                     if qualifier = "" || container.Equals(qualifier, StringComparison.OrdinalIgnoreCase)
                        || container.EndsWith("." + qualifier, StringComparison.OrdinalIgnoreCase) then
-                        matches.Add(not exact, { item with ContainerName = Some container })
+                        let rank =
+                            if not exact then 2
+                            elif qualifier = "" || container.Equals(qualifier, StringComparison.OrdinalIgnoreCase) then 0
+                            else 1
+                        matches.Add(rank, { item with ContainerName = Some container })
         | _ -> ()
     let rows =
         matches

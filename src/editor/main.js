@@ -1,6 +1,6 @@
 import { basicSetup } from 'codemirror'
 import { EditorState, Compartment, Prec, Transaction } from '@codemirror/state'
-import { EditorView, keymap, hoverTooltip, hasHoverTooltips, closeHoverTooltips } from '@codemirror/view'
+import { Decoration, EditorView, keymap, hoverTooltip, hasHoverTooltips, closeHoverTooltips } from '@codemirror/view'
 import { toggleLineComment, toggleBlockComment } from '@codemirror/commands'
 import { autocompletion, startCompletion, snippet } from '@codemirror/autocomplete'
 import { diagnosticCount, setDiagnostics, setDiagnosticsEffect } from '@codemirror/lint'
@@ -81,7 +81,7 @@ let renameLock
 const writable = () => [
   EditorState.readOnly.of(session.readOnly || Boolean(renameLock)),
   EditorView.editable.of(!session.readOnly && !renameLock),
-  EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': String(session.readOnly) }),
+  EditorView.contentAttributes.of({ tabindex: '0', 'aria-readonly': String(session.readOnly || Boolean(renameLock)) }),
 ]
 function reveal(range) {
   if (!range) return
@@ -516,7 +516,7 @@ async function detach() {
   lease?.abort()
   if (syncing) await syncing.catch(() => {})
   await call('close')
-  view.dispatch(setDiagnostics(view.state, []))
+  view.dispatch(setDiagnostics(view.state, []), { effects: setSemantic.of(Decoration.none) })
   $('crumbs').replaceChildren()
   $('connect').hidden = false
   $('connect').textContent = 'Connect this file'
@@ -671,7 +671,7 @@ async function signature() {
 }
 async function renameSymbol() {
   if (session.readOnly) return
-  if (!bound) return connect(renameSymbol, 'Rename Symbol')
+  if (!bound) return connect(step => { step?.finish(); return renameSymbol() }, 'Rename Symbol')
   const head = view.state.selection.main.head, doc = view.state.doc, rev = revision
   const word = view.state.wordAt(head)
   if (!word) return status('Select a symbol to rename.')
@@ -712,7 +712,7 @@ async function renameSymbol() {
       }
       preview = result
       submit.textContent = 'Apply Rename'
-    } catch (error) { $('rename-status').textContent = error.message }
+    } catch (error) { reset(); $('rename-status').textContent = error.message }
     finally { if (current === generation) submit.disabled = false }
   }
   dialog.showModal()
@@ -994,12 +994,18 @@ async function start() {
     status('')
     diagnostics(0)
   })
+  function unlockRename(token) {
+    if (renameLock?.token !== token) return
+    clearTimeout(renameLock.timer)
+    renameLock = null
+    view.dispatch({ effects: access.reconfigure(writable()) })
+  }
   orca.plugin.on('renameEdit', async ({ token, phase, revision: expected, edits, ticket }) => {
     let error
     try {
       if (phase === 'prepare') {
         if (renameLock || session.readOnly || revision !== expected) throw Error('Buffer changed or is read-only.')
-        renameLock = { token, doc: view.state.doc }
+        renameLock = { token, doc: view.state.doc, timer: setTimeout(() => unlockRename(token), 120000) }
         view.dispatch({ effects: access.reconfigure(writable()) })
       } else {
         if (renameLock?.token !== token || session.readOnly) throw Error('Rename expired.')
@@ -1014,11 +1020,7 @@ async function start() {
     } catch (e) { error = e.message }
     await call('renameAck', { ticket, error: error || null })
   })
-  orca.plugin.on('renameUnlock', ({ token }) => {
-    if (renameLock?.token !== token) return
-    renameLock = null
-    view.dispatch({ effects: access.reconfigure(writable()) })
-  })
+  orca.plugin.on('renameUnlock', ({ token }) => unlockRename(token))
   orca.plugin.on('scope', (update) => {
     if (bound) setScope(update, update.path, update.target)
   })
@@ -1033,6 +1035,8 @@ async function start() {
   orca.plugin.on('refresh', () => diagnostics())
   orca.plugin.on('disconnected', ({ reason }) => {
     if (!bound) return
+    semanticRequest?.abort()
+    view.dispatch({ effects: setSemantic.of(Decoration.none) })
     sent = -1
     $('recover').hidden = !reason?.includes('dotnet tool restore')
     recover(Error(reason || 'Roslyn disconnected. Reconnect to retry.'))

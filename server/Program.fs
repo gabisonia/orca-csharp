@@ -42,6 +42,8 @@ let startServer args =
         let calls, notifications = Server.configureRpcTransport config actor rpc
         calls
         |> Map.add "textDocument/implementation" (readOnly Implementation.handle actor)
+        |> Map.add "orca/memberCompletion" (readOnly MemberCompletion.handle actor)
+        |> Map.add "orca/memberInfo" (readOnly MemberCompletion.info actor)
         |> Map.add "workspace/symbol" (readOnly WorkspaceSymbols.handle actor), notifications)
     transport.PostAndAsyncReply(AwaitShutdown) |> Async.RunSynchronously
     0

@@ -11,8 +11,8 @@
   "contributes": {
     "panels": [
       { "id": "solution-explorer", "title": "Solution Explorer", "icon": "layers", "entry": "panel/index.html" },
-      { "id": "problems", "title": "Problems", "icon": "list", "entry": "problems/index.html" },
-      { "id": "test-explorer", "title": "Test Explorer", "icon": "list", "entry": "testing/index.html" }
+      { "id": "problems", "title": "Problems", "icon": "bug", "entry": "problems/index.html" },
+      { "id": "test-explorer", "title": "Test Explorer", "icon": "activity", "entry": "testing/index.html" }
     ],
     "customEditors": [
       {

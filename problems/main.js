@@ -36,7 +36,7 @@ async function refresh() {
         }
         const entry = document.createElement('button')
         entry.textContent = (p.line + 1) + ' · ' + p.message
-        entry.onclick = () => request('openProblem', { workspaceId: report.workspaceId, id: p.id, index: p.index, revision: p.revision })
+        entry.onclick = () => request('openProblem', { workspaceId: report.workspaceId, id: p.id, index: p.index, report: p.report, revision: p.revision })
           .catch(e => { status.textContent = e.message })
         results.append(entry)
       }
@@ -47,4 +47,5 @@ async function refresh() {
 function schedule() { generation++; clearTimeout(timer); timer = setTimeout(refresh, 60) }
 orca.plugin.on('problemsChanged', schedule)
 orca.on('workspace.changed', schedule)
+window.addEventListener('pagehide', () => request('close', {}).catch(() => {}), { once: true })
 refresh()
