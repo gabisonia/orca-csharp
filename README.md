@@ -58,7 +58,7 @@ In a C# project file, type `.` or `?.` after a receiver to see its available mem
 | Format document | Shift+Alt+F |
 | Toggle line comment | Cmd/Ctrl+/ |
 
-Right-click a symbol or open the **•••** menu for editor actions. A single definition or implementation opens at its exact source range. Multiple implementations open inline, grouped by source file with their declaring type and line number. Up and Down preview the selected result. Click or press Enter to jump, or Escape to return to the editor. Peek Definition opens the preview even for a single result.
+Right-click a symbol or open the **•••** menu for editor actions. A single definition or implementation opens at its exact source range. F12 on a framework or package symbol opens a read-only source or metadata declaration at the resolved type or overload. Press Escape to return to the caller. Multiple implementations open inline, grouped by source file with their declaring type and line number. Up and Down preview the selected result. Click or press Enter to jump, or Escape to return to the editor. Peek Definition opens the preview even for a single result.
 
 ## Editing and refactoring
 

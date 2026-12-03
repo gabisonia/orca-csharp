@@ -150,7 +150,7 @@ test('restore refreshes only sessions using the changed assets and replays unsav
   await call('tree', 'solutions')
   const diag = id => call(id, 'feature', { revision: 1, method: 'diagnostic', params: {} })
   const code = name => 'class ' + name + ' { ' + (name === 'First' ? 'RestoreFixture.Marker marker; ' : '') +
-    'string Probe() => 123; void More() { "hello".ToString(); } }'
+    `string Probe() => 123; void More() { "hello".ToString(); "hi".IndexOf('x', 1); } }`
   for (const name of ['First', 'Second']) {
     await open(name, name, name + '/Code.cs')
     await sync(name, code(name))
@@ -178,6 +178,13 @@ test('restore refreshes only sessions using the changed assets and replays unsav
   assert.ok(restored.items.some(d => d.code === 'CS0029'))
   assert.ok(!restored.items.some(d => d.code === 'CS0246'))
   assert.notEqual(latest('First'), previous)
+  for (const [name, signature] of [['Marker', /class RestoreFixture\.Marker/], ['IndexOf', /IndexOf\(char value, int startIndex\)/]]) {
+    const [external] = await call('First', 'feature', { revision: 1, method: 'definition',
+      params: { position: { line: 0, character: code('First').indexOf(name) + 1 } } })
+    assert.match(external.source, signature)
+    const { start, end } = external.range
+    assert.equal(external.source.split('\n')[start.line].slice(start.character, end.character), name)
+  }
   const begin = performance.now()
   const members = await call('Second', 'feature', { revision: 1, method: 'completion', params: {
     position: { line: 0, character: code('Second').indexOf('.ToString') + 1 },

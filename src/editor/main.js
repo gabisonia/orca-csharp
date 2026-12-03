@@ -640,6 +640,11 @@ async function findLocations(method, label, position, step, peek) {
     return
   }
   status('')
+  if (results.length === 1 && typeof results[0].source === 'string') {
+    step?.finish()
+    showExternalDefinition(results[0])
+    return
+  }
   if (results.length === 1 && !peek && method !== 'references') {
     const item = results[0]
     status('Opening ' + item.path + '…')
@@ -668,6 +673,23 @@ async function findLocations(method, label, position, step, peek) {
       }
     }),
   )
+}
+function showExternalDefinition({ path, source, range }) {
+  const dialog = $('external-definition')
+  $('external-title').textContent = path + ' · Read-only'
+  const reader = new EditorView({
+    parent: $('external-source'), doc: source,
+    extensions: [Prec.highest(keymap.of([{ key: 'Escape', run() { dialog.close(); return true } }])),
+      basicSetup, csharpLanguage, syntaxHighlighting(colors),
+      EditorState.readOnly.of(true), EditorView.editable.of(false),
+      EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': 'External C# declaration', 'aria-readonly': 'true' })],
+  })
+  const doc = reader.state.doc, anchor = offset(doc, range.start), head = offset(doc, range.end)
+  dialog.onclose = () => { reader.destroy(); view.focus() }
+  $('external-close').onclick = () => dialog.close()
+  dialog.showModal()
+  reader.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+  reader.focus()
 }
 function applyTextEdits(edits, event) {
   view.dispatch({

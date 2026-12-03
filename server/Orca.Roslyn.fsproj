@@ -14,6 +14,7 @@
     <Reference Include="$(MSBuildBinPath)/Microsoft.Build.dll" Private="false" />
     <Reference Include="$(MSBuildBinPath)/Microsoft.Build.Framework.dll" Private="false" />
     <Compile Include="ProjectTargets.fs" />
+    <Compile Include="ExternalDefinition.fs" />
     <Compile Include="Implementation.fs" />
     <Compile Include="WorkspaceSymbols.fs" />
     <Compile Include="MemberCompletion.fs" />

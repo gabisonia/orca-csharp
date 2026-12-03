@@ -19,7 +19,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   const pages = new Map(),
     pending = new Map(),
     synced = new Map()
-  let implementationReply, targetsReply, completionReply, prepareReply, autoBindReply, semanticReply
+  let externalDefinition, implementationReply, targetsReply, completionReply, prepareReply, autoBindReply, semanticReply
   const files = {
     'Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
     'Copy/Caller.cs': 'class Test { int Run() => Target.Value; }\r\n',
@@ -56,7 +56,7 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
         case 'feature':
           if (input.method === 'completion') return completionReply?.(input) || null
           if (input.method === 'definition')
-            return [{ path: 'Target.cs', range, preview: files['Target.cs'] }]
+            return externalDefinition || [{ path: 'Target.cs', range, preview: files['Target.cs'] }]
           if (input.method === 'implementation') return implementationReply(input.params.position)
           if (input.method === 'references') throw Error('Request timed out')
           if (input.method === 'semanticTokens/range') return semanticReply?.() ?? null
@@ -296,6 +296,21 @@ test('packaged editor handles Orca document changes, read-only tabs and keyboard
   await target.locator('.cm-content').press('Home')
   await editor.press('F12')
   await target.waitForFunction(() => getSelection().toString() === 'Value')
+  await t.test('external definitions open at the identifier and leave the caller intact', async () => {
+    externalDefinition = [{ path: 'Library · Metadata', source: 'class Marker', range: {
+      start: { line: 0, character: 6 }, end: { line: 0, character: 12 },
+    } }]
+    try {
+      await editor.press('F12')
+      const reader = caller.getByLabel('External C# declaration')
+      await reader.waitFor()
+      await caller.waitForFunction(() => getSelection().toString() === 'Marker')
+      assert.equal(await reader.getAttribute('contenteditable'), 'false')
+      await reader.press('Escape')
+      await reader.waitFor({ state: 'detached' })
+      assert.equal(await caller.evaluate(() => window.session.value), files['Caller.cs'])
+    } finally { externalDefinition = null }
+  })
   assert.ok(synced.get('Caller.cs').includes('Target.Value'))
   await t.test(
     'implementation uses the selected identifier and ignores a late answer after moving away',

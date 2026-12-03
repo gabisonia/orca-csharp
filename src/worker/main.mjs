@@ -667,6 +667,11 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         )
       }
       result = rows.filter((row) => safe.has(row.path)).map((row) => ({ ...row, path: safe.get(row.path) }))
+      if (method === 'definition' && !result.length) {
+        const document = await server.sendRequest('orca/externalDefinition', { textDocument: { uri: tab.uri }, position: params.position }, signal)
+        if (tabs.get(id) !== tab || tab.revision !== revision) return null
+        if (document) result = [{ path: document.title, range: document.range, source: document.source }]
+      }
     }
     if (method === 'completion') {
       const fields = [

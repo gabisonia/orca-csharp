@@ -430,3 +430,8 @@ h2 {
 .cm-content .cs-sem-field { color: light-dark(#70541c, #d6bd91); }
 .cm-content .cs-sem-parameter { color: light-dark(#144674, #9cdcfe); }
 .cm-content .cs-sem-property { color: light-dark(#6b416f, #d7aedb); }
+
+#external-definition { width: min(840px, 90vw); }
+#external-definition header { display: flex; justify-content: space-between; align-items: center; }
+#external-source .cm-editor { max-height: 65vh; }
+#external-source .cm-scroller { overflow: auto; }
