@@ -157,6 +157,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   function retireWhenIdle(group, server) {
     const idle = () =>
       servers.get(group) === server &&
+      ![...searches.values()].some(session => session.page?.server === server) &&
       ![...tabs.values(), ...previews.values()].some((tab) => tab.group === group)
     if (!server || !idle()) return
     clearTimeout(server.idleTimer)
@@ -767,6 +768,27 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     })
     return { firstLine, lines, offsets }
   })
+  function releaseSymbolPage(page) {
+    if (!page || page.server.closed) return
+    page.server.sendRequest('orca/releaseSymbolPage', { token: page.token }).catch(error => {
+      if (!page.server.closed) orca.log(error.message)
+    })
+    retireWhenIdle(page.group, page.server)
+  }
+  function resetSearch(session) {
+    const page = session.page
+    session.page = null
+    session.sequence = Symbol()
+    releaseSymbolPage(page)
+  }
+  function endSearch(id) {
+    const session = searches.get(id)
+    if (session) resetSearch(session)
+    searches.delete(id)
+  }
+  register('endSearch', ({ token }, id) => {
+    if (searches.get(id)?.token === token) endSearch(id)
+  })
   register('startSearch', async (_, id) => {
     const ws = await workspace()
     const cache = indexFor(ws)
@@ -782,6 +804,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       (index.projects.length === 1 && index.projects[0]) ||
       null
     const session = { ws, target, token: randomUUID() }
+    endSearch(id)
     searches.set(id, session)
     return { token: session.token, workspace: ws.name, target }
   })
@@ -789,6 +812,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const session = searches.get(id)
     if (session?.token !== token) throw Error('Open Quick Open again.')
     const { ws } = session
+    if (!offset) resetSearch(session)
     if (!query.startsWith('#')) return { rows: searchFiles(await indexFor(ws).read(), query) }
     const pattern = query.slice(1).trim()
     const tab = tabs.get(id)
@@ -796,28 +820,31 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       (tab?.ws.id === ws.id && tab.target) || explorers.get(ws.id)?.solution || lastTargets.get(ws.id)
     const target = session.target
     if (!pattern || !target) return { rows: [], target: target || null }
-    function page(rows) {
-      return { rows: rows.slice(offset, offset + 100), target, more: offset + 100 < rows.length }
-    }
-    if (offset) {
-      if (session.page?.pattern !== pattern) throw Error('Search changed. Run the query again.')
-      return page(session.page.rows)
-    }
-    const sequence = session.sequence = Symbol()
+    if (offset && (session.page?.pattern !== pattern || session.page.server.closed))
+      throw Error('Search changed. Run the query again.')
+    const sequence = session.sequence
     const group = key(ws.id, target)
-    const server = await service({ ws, target, group })
+    const page = offset ? session.page : { token: randomUUID(), pattern, group, server: await service({ ws, target, group }) }
     try {
-      const symbols = await server.sendRequest('workspace/symbol', { query: pattern }, signal)
-      const rows = []
-      for (const symbol of symbols || []) {
-        const loc = location(ws, symbol.location)
-        if (loc)
-          rows.push({ ...loc, name: symbol.name, kind: symbol.kind, detail: symbol.containerName || '' })
+      const result = await page.server.sendRequest('orca/workspaceSymbolPage', {
+        query: pattern, root: ws.root, offset, token: page.token,
+      }, signal)
+      if (!offset && result.more) {
+        if (searches.get(id) === session && session.sequence === sequence && !signal?.aborted) session.page = page
+        else releaseSymbolPage(page)
       }
-      if (session.sequence === sequence) session.page = { pattern, rows }
-      return page(rows)
+      const rows = []
+      for (const symbol of result.rows) {
+        const loc = location(ws, symbol.location)
+        if (loc) rows.push({ ...loc, name: symbol.name, kind: symbol.kind, detail: symbol.containerName || '' })
+      }
+      return { rows, target, more: result.more }
+    } catch (error) {
+      // A cancellation can cross a completed first page on the transport.
+      if (!offset) releaseSymbolPage(page)
+      throw error
     } finally {
-      retireWhenIdle(group, server)
+      retireWhenIdle(group, page.server)
     }
   })
   register('openSearch', async ({ token, path: rel, range }, id) => {
@@ -924,7 +951,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
   })
   register('close', (_, id) => {
     problemPanels.delete(id)
-    searches.delete(id)
+    endSearch(id)
     return release(id)
   })
   return () => {

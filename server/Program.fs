@@ -64,6 +64,8 @@ let startServer args =
         |> Map.add "orca/warmProject" (readOnly warmProject actor)
         |> Map.add "orca/memberCompletion" (readOnly MemberCompletion.handle actor)
         |> Map.add "orca/memberInfo" (readOnly MemberCompletion.info actor)
+        |> Map.add "orca/workspaceSymbolPage" (readOnly WorkspaceSymbols.page actor)
+        |> Map.add "orca/releaseSymbolPage" (readOnly WorkspaceSymbols.release actor)
         |> Map.add "workspace/symbol" (readOnly WorkspaceSymbols.handle actor), notifications)
     transport.PostAndAsyncReply(AwaitShutdown) |> Async.RunSynchronously
     0
