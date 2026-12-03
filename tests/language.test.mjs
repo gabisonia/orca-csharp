@@ -259,11 +259,22 @@ test(
     assert.deepEqual((await call('caller', 'files', { reset: true })).suggested, ['App/Caller.cs'])
     const diskText = await readFile(path.join(root, 'App/Caller.cs'), 'utf8')
     const hint = fileHint(diskText)
-    await writeFile(path.join(root, 'Duplicate.cs'), diskText)
+    const duplicate = 'App/Duplicate.cs'
+    async function waitForIndexedDuplicate(present) {
+      for (let i = 0; i < 80; i++) {
+        const { items } = await call('tree', 'projectFiles', project)
+        if (items.some(item => item.path === duplicate) === present) return
+        await delay(50)
+      }
+      assert.fail('Timed out waiting for the project file list to update')
+    }
+    await writeFile(path.join(root, duplicate), diskText)
     assert.equal(await call('caller', 'prepare', hint), null)
     assert.equal(await call('caller', 'autoBind', { hash: hint.hash }), null)
     assert.equal(runningServer, undefined)
-    await rm(path.join(root, 'Duplicate.cs'))
+    await waitForIndexedDuplicate(true)
+    await rm(path.join(root, duplicate))
+    await waitForIndexedDuplicate(false)
     assert.equal(await call('caller', 'prepare', hint), true)
     const preparedServer = runningServer
     assert.equal(preparedServer.documents.size, 0, 'preparing a solution must not open an editor buffer')

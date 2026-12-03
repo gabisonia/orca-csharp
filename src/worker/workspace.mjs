@@ -222,12 +222,19 @@ export async function findProjectTarget(root, index, relative, { toolDir, projec
     return inside(dir, relative) ? dir.length : -1
   }
   const projects = project ? [project] : [...index.projects].sort((a, b) => proximity(b) - proximity(a))
+  return projectQuery(root, toolDir, '--project-targets',
+    { file: relative, projects, solutions: index.solutions, preferred: target }, signal)
+}
+
+export function restoreInputs(root, target, toolDir) {
+  return projectQuery(root, toolDir, '--restore-inputs', target)
+}
+
+async function projectQuery(root, toolDir, command, input, signal) {
   const host = await roslynHostArgs(toolDir, signal)
-  const lookup = run(dotnet(), [...host, '--project-targets'], { cwd: root, signal, windowsHide: true })
-  // execFile reports child startup and cancellation errors through the promise.
+  const lookup = run(dotnet(), [...host, command], { cwd: root, signal, windowsHide: true })
   lookup.child.stdin.on('error', () => {})
-  const request = { file: relative, projects, solutions: index.solutions, preferred: target }
-  lookup.child.stdin.end(JSON.stringify(request))
+  lookup.child.stdin.end(JSON.stringify(input))
   const { stdout } = await lookup
   return JSON.parse(stdout)
 }

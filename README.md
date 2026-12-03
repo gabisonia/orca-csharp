@@ -29,7 +29,7 @@ Use **Reveal Active File** to select the connected C# file in its logical projec
 
 Expand a project’s **Dependencies** node to browse its project, package, and framework references. Restored packages show their resolved versions. The tree refreshes when NuGet writes new restore output.
 
-The first tab in a solution starts Roslyn. Other tabs share that process and navigation uses the live buffers, including unsaved edits.
+Selecting or expanding a project in Solution Explorer starts loading its Roslyn session in the background. Opening a C# file directly starts the session on demand. Tabs in the same solution share that process, and navigation uses their live buffers, including unsaved edits.
 
 ## Quick Open
 
@@ -37,7 +37,7 @@ Click the magnifier in the editor or Solution Explorer. Type a filename or part 
 
 ![Quick Open showing Greet declarations with their declaring types and paths](docs/quick-open.png)
 
-Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. If Roslyn underlines types from referenced projects in a fresh checkout, select the project or solution in Solution Explorer and choose **Restore**. The editor reloads the restored references and checks open buffers again, including unsaved edits. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
+Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. If Roslyn underlines types from referenced projects in a fresh checkout, select the project or solution in Solution Explorer and choose **Restore**. The editor checks which sessions depend on the restored assets and rechecks their open buffers, including unsaved edits. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
 
 ## Editor shortcuts
 
@@ -96,6 +96,14 @@ The benchmark times a dot keystroke in `App/Caller.cs` until the first animation
 | 0.13.0 | 2,425 ms | 2,458 ms | 46 ms | 73 ms |
 
 To measure a built package, run `CSHARP_BENCH_PACKAGE=dist/csharp node --test tests/explorer.test.mjs`. Each run prints one first-use measurement and five warm measurements.
+
+A separate benchmark used a 99-project folder on one machine. Each version had three fresh sessions per opening method and four repeated dots per session. The table shows median keystroke-to-visible-member times.
+
+| How the file was opened | 0.13.2 | 0.13.3 |
+| --- | ---: | ---: |
+| Directly, with a cold Roslyn session | 5.51 s | 5.68 s |
+| From Explorer, eight seconds after selecting the project | 5.88 s | 394 ms |
+| Repeated dots across both opening methods | 78 ms | 75 ms |
 
 ## License
 

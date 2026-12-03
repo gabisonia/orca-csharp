@@ -3,11 +3,30 @@ import { watch } from 'node:fs'
 import { indexWorkspace } from './workspace.mjs'
 
 export function workspaceIndex(root, onRestore) {
-  let index, restoreTimer
+  let index, restoreTimer, activeRestores = 0
+  const assets = new Set(), targets = new Set()
+  function scheduleRestore() {
+    clearTimeout(restoreTimer)
+    if (activeRestores || !(assets.size || targets.size)) return
+    restoreTimer = setTimeout(() => {
+      const changes = { assets: [...assets], targets: [...targets] }
+      assets.clear()
+      targets.clear()
+      onRestore?.(changes)
+    }, 500)
+  }
   const state = {
     generation: 0,
     membership: 0,
-    restoreVersion: 0,
+    beginRestore() {
+      activeRestores++
+      clearTimeout(restoreTimer)
+    },
+    endRestore(target) {
+      activeRestores--
+      if (target) targets.add(target)
+      scheduleRestore()
+    },
     owners: new Map(),
     invalidate(membership = false) {
       if (membership) {
@@ -37,15 +56,13 @@ export function workspaceIndex(root, onRestore) {
     watcher = watch(root, { recursive: true, persistent: false }, (event, name) => {
       // NuGet updates one assets file per project. Reload once the writes settle.
       if (name && path.basename(name) === 'project.assets.json') {
-        clearTimeout(restoreTimer)
-        restoreTimer = setTimeout(() => {
-          state.restoreVersion++
-          onRestore?.()
-        }, 500)
+        assets.add(path.resolve(root, name))
+        scheduleRestore()
         return
       }
+      if (name && /\.nuget\.g\.(props|targets)$/i.test(name)) return
       if (name && /(?:^|[/\\])(?:\.git|\.orca|bin|obj|node_modules|packages)(?:[/\\]|$)/.test(name)) return
-      const projectChange = !name || /\.(?:csproj|slnx?|props|targets)$/i.test(name)
+      const projectChange = !name || /\.(?:csproj|slnx?|props|targets|projitems)$/i.test(name)
       if (projectChange || event === 'rename' || /\.csx?$/i.test(name))
         state.invalidate(
           projectChange || (event === 'rename' && (!path.extname(name) || /\.csx?$/i.test(name))),

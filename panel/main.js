@@ -189,8 +189,12 @@ function render(focus = tree.contains(document.activeElement)) {
         retry.onkeydown = event => event.stopPropagation()
         el.append(retry)
       }
+      let focusTimer
+      el.onblur = () => clearTimeout(focusTimer)
       el.onfocus = () => {
-        if (row.kind === 'project' && state.selected !== row.key) warmProject(row)
+        if (row.kind === 'project') focusTimer = setTimeout(() => {
+          if (document.activeElement === el) warmProject(row)
+        }, 120)
         if (state.selected !== row.key) remember({ selected: row.key })
         state.selected = row.key
         highlightBranch(row)
@@ -309,6 +313,7 @@ async function activate(row) {
 async function refresh(solution, workspaceId, force = false) {
   const current = ++generation
   const focused = tree.contains(document.activeElement)
+  tree.setAttribute('aria-busy', 'true')
   message.textContent = 'Loading…'
   try {
     const input = solution === undefined ? { refresh: force } : { solution, workspaceId }
@@ -348,6 +353,8 @@ async function refresh(solution, workspaceId, force = false) {
     tree.replaceChildren()
     picker.hidden = true
     message.textContent = error.message
+  } finally {
+    if (current === generation) tree.setAttribute('aria-busy', 'false')
   }
 }
 const collapseButton = document.querySelector('#collapse')

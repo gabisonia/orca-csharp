@@ -433,6 +433,7 @@ test(
     await caller.getByRole('option').first().press('Escape')
     assert.deepEqual(await caller.locator('#crumbs span').allTextContents(), ['App', 'Caller.cs'])
     await panel.getByRole('button', { name: 'Refresh Solution Explorer' }).click()
+    await panel.locator('#tree[aria-busy="false"]').waitFor()
     await item('Caller.cs').waitFor()
     assert.equal(await item('Caller.cs').getAttribute('aria-selected'), 'true')
     await item('Libraries').press('ArrowRight')

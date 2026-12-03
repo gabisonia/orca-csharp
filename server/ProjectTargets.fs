@@ -104,3 +104,24 @@ let run () =
             owner collection matches project
             |> Option.map (fun display -> {| target = target; project = project; display = display |}))
     Console.Write(JsonSerializer.Serialize selected)
+
+// ProjectGraph follows evaluated ProjectReferences, including references outside
+// a solution and inner builds of multi-targeted projects.
+let restoreInputs () =
+    let target = JsonSerializer.Deserialize<string>(Console.In.ReadToEnd()) |> Path.GetFullPath
+    let entries =
+        if target.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) then [| target |]
+        else
+            (SolutionFile.Parse target).ProjectsInOrder
+            |> Seq.filter (fun entry -> entry.RelativePath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            |> Seq.map (fun entry -> entry.AbsolutePath)
+            |> Seq.toArray
+    let assets = HashSet<string>(pathComparer)
+    if entries.Length > 0 then
+        let graph = Microsoft.Build.Graph.ProjectGraph(entries)
+        for node in graph.ProjectNodes do
+            let project = node.ProjectInstance
+            let file = project.GetPropertyValue("ProjectAssetsFile")
+            if not (String.IsNullOrWhiteSpace file) then
+                assets.Add(Path.GetFullPath(file, project.Directory)) |> ignore
+    Console.Write(JsonSerializer.Serialize(Seq.toArray assets))

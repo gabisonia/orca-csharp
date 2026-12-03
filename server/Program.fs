@@ -32,10 +32,10 @@ let readOnly handler (actor: MailboxProcessor<ServerEvent>) (request: JsonRpcReq
 type WarmProjectParams = { Project: string }
 
 let warmProject (context: RequestContext) (p: WarmProjectParams) = async {
-    let! folders = context.GetWorkspaceFolderList()
+    let! folders = context.GetWorkspaceFolderNameUriList()
     let! ct = Async.CancellationToken
-    for folder in folders do
-        let! _, solution = context.LoadWorkspaceFolder(folder.Uri)
+    for _, uri in folders do
+        let! _, solution = context.LoadWorkspaceFolder(uri)
         match solution with
         | Some loaded ->
             for project in loaded.Projects do
@@ -68,10 +68,11 @@ let startServer args =
 
 [<EntryPoint>]
 let main args =
-    if args = [| "--project-targets" |] then
+    if args = [| "--project-targets" |] || args = [| "--restore-inputs" |] then
         try
             Microsoft.Build.Locator.MSBuildLocator.RegisterDefaults() |> ignore
-            ProjectTargets.run()
+            if args[0] = "--restore-inputs" then ProjectTargets.restoreInputs()
+            else ProjectTargets.run()
             0
         with ex ->
             Console.Error.WriteLine(ex.Message)

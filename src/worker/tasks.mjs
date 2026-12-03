@@ -20,7 +20,7 @@ function terminate(child) {
     timer.unref()
   }
 }
-export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestore }) {
+export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore }) {
   const runs = new Map()
   const discoveries = new Map()
   register('testProjects', async () => {
@@ -60,6 +60,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       cwd: ws.root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
       env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US' },
     })
+    if (action === 'restore') onRestoreStart(ws)
     const seen = new Set()
     let listing = false
     function parseLine(line) {
@@ -104,7 +105,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       finally { if (directory) await rm(directory, { recursive: true, force: true }).catch(e => append(e.message)) }
 
       run.state = run.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed'
-      if (run.state === 'passed' && action === 'restore') onRestore(ws)
+      if (action === 'restore') onRestore(ws, run.state === 'passed' ? target : null)
     })
     return { token }
   })

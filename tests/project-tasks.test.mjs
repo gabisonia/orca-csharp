@@ -18,7 +18,7 @@ test('restore, build, cancellation, test discovery and filtered TRX results in a
   t.after(projectTasks({
     register: (name, fn) => handlers.set(name, fn), workspace: async () => ({ id: workspaceId, root }),
     explorers: new Map([[workspaceId, { projects: [target], layouts: new Map([['Suite.slnx', {}]]) }]]),
-    indexFor: () => ({ read: async () => ({ projects: [target] }) }), onRestore: () => restores++,
+    indexFor: () => ({ read: async () => ({ projects: [target] }) }), onRestoreStart() {}, onRestore: (_, restored) => { if (restored) restores++ },
     openFile: (...args) => opened.push(args),
   }))
   const call = (name, args = {}) => handlers.get(name)(args, 'tool-panel')
