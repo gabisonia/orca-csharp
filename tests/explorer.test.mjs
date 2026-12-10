@@ -14,7 +14,7 @@ const server = path.join(dist, 'server')
 
 test(
   'Solution Explorer opens Orca tabs and Roslyn popups follow the caret and keyboard',
-  { timeout: 100000 },
+  { timeout: process.env.CSHARP_BENCH_PACKAGE ? 220000 : 100000 },
   async (t) => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-browser-csharp-')))
     t.after(() => rm(root, { recursive: true, force: true }))
@@ -227,6 +227,8 @@ test(
     assert.ok(await panel.getByRole('button', { name: 'Reveal Active File' }).isDisabled())
     let finishProjectLoad
     failProjectLoad = new Promise(resolve => { finishProjectLoad = resolve })
+    // The community package builds its helpers on first use, within the panel's 120s request timeout.
+    if (process.env.CSHARP_BENCH_PACKAGE) await item('App').waitFor({ timeout: 120000 })
     await item('App').focus()
     await item('App').press('ArrowRight')
     await panel.locator('[aria-label="App"][aria-busy="true"]').waitFor()
