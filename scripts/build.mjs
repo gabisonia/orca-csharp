@@ -1,8 +1,9 @@
 import { build } from 'esbuild'
 import { csharpParser } from './csharp-parser.mjs'
-import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { dotnet, run } from '../src/worker/workspace.mjs'
+import os from 'node:os'
+import { buildHelpers } from '../src/worker/helpers.mjs'
 
 const shared = { bundle: true, metafile: true, legalComments: 'eof' }
 const assets = [
@@ -29,22 +30,12 @@ const assets = [
 const out = 'dist/csharp'
 await mkdir(path.join(out, 'editor'), { recursive: true })
 await mkdir(path.join(out, 'panel'), { recursive: true })
-const manifest = JSON.parse(await readFile('server/dotnet-tools.json', 'utf8'))
-await run(dotnet(), [
-  'build',
-  'server/Orca.Roslyn.fsproj',
-  '-c',
-  'Release',
-  '-p:CSharpLsVersion=' + manifest.tools['csharp-ls'].version,
-])
-await run(dotnet(), [
-  'publish', 'server/SolutionTree/SolutionTree.csproj', '-c', 'Release',
-  '-p:DebugType=None', '-o', path.join(out, 'server/tree'),
-])
-await run(dotnet(), ['publish', 'server/HotReload/HotReload.csproj', '-c', 'Release',
-  '-p:DebugType=None', '-o', path.join(out, 'server/hotreload')])
-await cp('server/SolutionTree/LICENSE.txt', path.join(out, 'server/tree/SolutionPersistence-LICENSE.txt'))
-await cp('server/bin/Release/net10.0/Orca.Roslyn.dll', path.join(out, 'server/Orca.Roslyn.dll'))
+const artifacts = await mkdtemp(path.join(os.tmpdir(), 'orca-csharp-build-'))
+try {
+  await buildHelpers(path.resolve('server'), path.resolve(out, 'server'), artifacts)
+} finally {
+  await rm(artifacts, { recursive: true, force: true })
+}
 for (const name of [
   'orca-plugin.json',
   'editor/bundle.js',
@@ -61,7 +52,7 @@ for (const name of [
 for (const dir of ['editor', 'panel', 'problems', 'testing']) {
   await mkdir(path.join(out, dir), { recursive: true })
   const entry = path.join(out, dir, 'index.html')
-  let html = await readFile(path.join(dir, 'index.html'), 'utf8')
+  let html = await readFile(path.join(dir, 'template.html'), 'utf8')
   for (const [link, href] of html.matchAll(/<link rel="stylesheet" href="([^"]+)"\s*\/?>/g)) {
     const css = await readFile(path.join(dir, href), 'utf8')
     html = html.replace(link, () => '<style>' + css + '</style>')
@@ -74,6 +65,7 @@ for (const dir of ['editor', 'panel', 'problems', 'testing']) {
       () => '<script type="module">' + js + '</script>',
     )
   }
+  await writeFile(path.join(dir, 'index.html'), html)
   await writeFile(entry, html)
 }
 const packages = new Set(
@@ -84,7 +76,8 @@ const packages = new Set(
 )
 const notices = [
   await readFile('server/CSHARP-LS-LICENSE.txt', 'utf8'),
-  'Microsoft.VisualStudio.SolutionPersistence · see server/tree/SolutionPersistence-LICENSE.txt and server/tree/SolutionPersistence-NOTICE.txt',
+  'Microsoft.VisualStudio.SolutionPersistence\n' + await readFile('server/SolutionTree/LICENSE.txt', 'utf8'),
+  await readFile(path.join(out, 'server/tree/SolutionPersistence-NOTICE.txt'), 'utf8'),
 ]
 for (const pkg of [...packages].sort()) {
   const license = (await readdir(pkg)).find((f) => /^licen[cs]e(\.|$)/i.test(f))
@@ -96,4 +89,5 @@ for (const pkg of [...packages].sort()) {
   if (!license) throw Error('Missing license for ' + pkg)
   notices.push(pkg.replace('node_modules/', '') + '\n\n' + (await readFile(path.join(pkg, license), 'utf8')))
 }
-await writeFile(path.join(out, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n\n-----\n\n'))
+await writeFile('THIRD-PARTY-NOTICES.txt', notices.join('\n\n-----\n\n'))
+await cp('THIRD-PARTY-NOTICES.txt', path.join(out, 'THIRD-PARTY-NOTICES.txt'))

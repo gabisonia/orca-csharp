@@ -1,30 +1,11 @@
 import { access, readdir, realpath, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileHint } from '../file-hint.mjs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { existsSync } from 'node:fs'
+import { dotnet, run } from './dotnet.mjs'
+import { helperDirectory } from './helpers.mjs'
 
-export const run = promisify(execFile)
+export { dotnet, run }
 const ignored = new Set(['.git', '.vs', '.idea', '.orca', 'bin', 'obj', 'node_modules', 'packages'])
-
-export function dotnet() {
-  const exe = process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'
-  const dirs = [
-    ...(process.env.PATH || '').split(path.delimiter),
-    process.env.DOTNET_ROOT,
-    '/opt/homebrew/bin',
-    '/usr/local/share/dotnet',
-    '/usr/share/dotnet',
-    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'dotnet'),
-  ]
-  return (
-    dirs
-      .filter(Boolean)
-      .map((dir) => path.join(dir, exe))
-      .find((file) => path.isAbsolute(file) && existsSync(file)) || exe
-  )
-}
 
 export function inside(root, file) {
   const rel = path.relative(root, file)
@@ -94,7 +75,8 @@ export async function candidates(root, index, input, suggested = []) {
 
 export async function solutionLayouts(root, index, solutions, serverDir) {
   if (!solutions.length) return []
-  const reader = run(dotnet(), [path.join(serverDir, 'tree/SolutionTree.dll')], {
+  const helpers = await helperDirectory(serverDir)
+  const reader = run(dotnet(), [path.join(helpers, 'tree/SolutionTree.dll')], {
     cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
   })
   reader.child.stdin.on('error', () => {})
@@ -186,6 +168,7 @@ export async function compileItems(root, project) {
 }
 
 export async function roslynHostArgs(toolDir, signal) {
+  const helpers = await helperDirectory(toolDir)
   const manifest = JSON.parse(await readFile(path.join(toolDir, 'dotnet-tools.json'), 'utf8'))
   const { stdout } = await run(
     dotnet(),
@@ -212,7 +195,7 @@ export async function roslynHostArgs(toolDir, signal) {
     runtime + '.deps.json',
     '--runtimeconfig',
     runtime + '.runtimeconfig.json',
-    path.join(toolDir, 'Orca.Roslyn.dll'),
+    path.join(helpers, 'Orca.Roslyn.dll'),
   ]
 }
 

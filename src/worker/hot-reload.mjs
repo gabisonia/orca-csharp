@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { dotnet, run } from './workspace.mjs'
+import { helperDirectory } from './helpers.mjs'
 
 export async function hotReloadSession(toolDir, project, signal) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'orca-hot-reload-'))
@@ -35,7 +36,8 @@ export async function hotReloadSession(toolDir, project, signal) {
     if (!args.length) throw Error('MSBuild did not supply the startup project’s compiler arguments.')
     await writeFile(path.join(directory, 'compiler.json'), JSON.stringify(args))
     const compilerDir = path.resolve(path.dirname(project), properties.RoslynTargetsPath, 'bincore')
-    compiler = spawn(dotnet(), [path.join(toolDir, 'hotreload/HotReload.dll'), directory, program, compilerDir],
+    const helpers = await helperDirectory(toolDir)
+    compiler = spawn(dotnet(), [path.join(helpers, 'hotreload/HotReload.dll'), directory, program, compilerDir],
       { cwd: path.dirname(project), stdio: 'pipe', windowsHide: true, signal })
     compiler.on('error', error => { diagnostic = error.message })
     compiler.stdin.on('error', error => { diagnostic = error.message })

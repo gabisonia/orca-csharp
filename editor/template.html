@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>C# editor</title>
+    <link rel="stylesheet" href="./modern.css" />
+    <link rel="stylesheet" href="./editor.css" />
+  </head>
+  <body>
+    <header id="bar">
+      <nav id="crumbs" aria-label="File breadcrumb"></nav>
+      <button id="connect">Connect this file</button>
+      <span id="status" role="status"></span>
+      <button id="recover" hidden>Restore Roslyn</button>
+      <button id="quick" aria-label="Quick Open" title="Quick Open"><i class="search-icon"></i></button>
+      <button
+        id="actions"
+        aria-label="C# editor actions"
+        aria-expanded="false"
+        aria-haspopup="menu"
+        title="Editor actions"
+      >
+        •••
+      </button>
+    </header>
+    <div id="commands" role="menu" aria-label="C# editor actions" hidden></div>
+    <main id="editor" aria-label="C# source editor"></main>
+    <section id="debugger" aria-label="Managed debugger" hidden>
+      <span role="status"></span><button data-command="continue">Continue</button><button data-command="next">Step over</button>
+      <button data-command="stepIn">Step into</button><button data-command="stepOut">Step out</button>
+      <button data-command="apply" hidden>Apply changes</button><button data-command="stop">Stop</button><button data-command="restart">Restart</button><button data-close>Close</button>
+      <select aria-label="Stack frame"></select><pre class="locals" aria-label="Local variables"></pre>
+      <pre class="debug-output" aria-label="Debug output"></pre>
+    </section>
+    <dialog id="picker" aria-labelledby="heading">
+      <h2 id="heading"></h2>
+      <input id="query" aria-label="Filter by workspace path" placeholder="Filter by workspace path" />
+      <div id="items"></div>
+      <p id="picker-message" aria-live="polite"></p>
+      <button id="dismiss">Close</button>
+    </dialog>
+    <dialog id="external-definition" aria-labelledby="external-title">
+      <header><h2 id="external-title"></h2><button id="external-close">Close</button></header>
+      <div id="external-source"></div>
+    </dialog>
+    <dialog id="rename" aria-labelledby="rename-heading">
+      <h2 id="rename-heading">Rename Symbol</h2>
+      <form><label>New name <input id="rename-name" required autocomplete="off"></label>
+        <div id="rename-files"></div><p id="rename-status" role="status"></p>
+        <button type="submit" id="rename-submit">Preview</button>
+        <button type="button" id="rename-cancel">Cancel</button></form>
+    </dialog>
+    <script type="module" src="./bundle.js"></script>
+  </body>
+</html>

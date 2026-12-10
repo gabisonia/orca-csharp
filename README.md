@@ -4,6 +4,12 @@ A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a 
 
 ![Peek References showing the callers of a C# method, with Solution Explorer on the right](docs/peek-references.png)
 
+## Install from the Orca community directory
+
+Install the .NET 10 SDK, then open **Settings → Plugins** in Orca Desktop 1.4.285 or later. Select **C#** from publisher **gabisonia** and approve the trusted worker. The listing is at [C# for Orca](https://orca.dev/plugins/gabisonia/orca-csharp).
+
+The first time a solution or language feature needs a helper, the worker uses your SDK to compile the included Roslyn, Solution Explorer, and Hot Reload sources and restore their NuGet dependencies. This needs access to NuGet on a fresh machine. The resulting helpers are reused from your user cache for that plugin version. Managed debugging also requires NetCoreDbg as described below.
+
 ## Install from source
 
 You need Orca Desktop 1.4.285 or later with the `orca` CLI, Node.js 20 or later with npm, and the .NET 10 SDK to build and run the Roslyn host.
@@ -107,6 +113,8 @@ orca plugin validate ./dist/csharp --json
 orca plugin check ./dist/csharp --json
 ```
 
+The root manifest, `worker.mjs`, `editor/bundle.js`, and the four generated `index.html` files are the installable directory package. Edit the `template.html` files and the sources, run `npm run build`, and commit the refreshed outputs. Before tagging a release, run `orca plugin check .` and `orca plugin release-entry .` from a clean checkout.
+
 To run the Hot Reload integration test, set `ORCA_NETCOREDBG` to the executable built by the setup script and run `ORCA_TEST_HOT_RELOAD=1 node --test tests/debugging.test.mjs` after building the plugin.
 
 The tests exercise the packaged editor and worker against a two-project .NET fixture. To capture both palettes at normal and narrow widths, run `CSHARP_CAPTURE=1 npm test` in a POSIX shell. Screenshots are saved in `.orca/shots/`.
@@ -132,4 +140,4 @@ A separate benchmark used a 99-project folder on one machine. Each version had t
 
 ## License
 
-The plugin uses the [MIT License](LICENSE). The build includes license notices for bundled dependencies in `dist/csharp/THIRD-PARTY-NOTICES.txt`.
+The plugin uses the [MIT License](LICENSE). The build includes license notices for bundled dependencies in `THIRD-PARTY-NOTICES.txt`.

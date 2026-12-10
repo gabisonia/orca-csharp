@@ -1,8 +1,6 @@
 node_modules/
 .orca/
 dist/
-editor/bundle.js
-worker.mjs
 **/bin/
 **/obj/
 .DS_Store

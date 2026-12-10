@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <UseAppHost>false</UseAppHost>
     <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
-    <CSharpLsDir>$(NuGetPackageRoot)csharp-ls/$(CSharpLsVersion)/tools/net10.0/any</CSharpLsDir>
+    <CSharpLsDir>$(NuGetPackageRoot)/csharp-ls/$(CSharpLsVersion)/tools/net10.0/any</CSharpLsDir>
   </PropertyGroup>
   <ItemGroup>
     <!-- The build supplies the version from dotnet-tools.json. At runtime the

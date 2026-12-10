@@ -3,7 +3,209 @@
   <head>
     <meta charset="utf-8" />
     <title>Solution Explorer</title>
-    <link rel="stylesheet" href="../editor/modern.css" />
+    <style>:root {
+  color-scheme: light dark;
+  --surface: light-dark(#fff, #1f1f1f);
+  --sidebar: light-dark(#f8f8f8, #181818);
+  --fg: light-dark(#3b3b3b, #ccc);
+  --code: light-dark(#000, #d4d4d4);
+  --muted: light-dark(#616161, #9d9d9d);
+  --border: light-dark(#d5d5d5, #454545);
+  --line: light-dark(#f4f4f4, #292929);
+  --numbers: light-dark(#6e7681, #9b9b9b);
+  --selection: light-dark(#add6ff, #264f78);
+  --focus: light-dark(#005fb8, #2488db);
+  --chosen: light-dark(#c8ddf1, #04395e);
+  --chosen-fg: light-dark(#151515, #fff);
+  --hover: light-dark(#e8e8e8, #2a2d2e);
+  --popup: light-dark(#f8f8f8, #252526);
+  --keyword: light-dark(#0000ff, #569cd6);
+  --control: light-dark(#af00db, #c586c0);
+  --type: light-dark(#267f99, #4ec9b0);
+  --function: light-dark(#795e26, #dcdcaa);
+  --string: light-dark(#a31515, #ce9178);
+  --number: light-dark(#098658, #b5cea8);
+  --comment: light-dark(#008000, #6a9955);
+  --error: light-dark(#c72e0f, #f48771);
+  --warning: light-dark(#946500, #cca700);
+  --info: light-dark(#005fb8, #75beff);
+  --mono: Menlo, Consolas, monospace;
+  --size: 13px;
+  --leading: 1.55;
+  font:
+    13px -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  color: var(--fg);
+  background: var(--surface);
+}
+html.dark {
+  color-scheme: dark;
+}
+html.light {
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+button,
+input,
+select {
+  color: inherit;
+  font: inherit;
+}
+button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 3px;
+}
+button:hover {
+  background: var(--hover);
+}
+:focus-visible {
+  outline: 1px solid var(--focus);
+}
+input,
+select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 4px;
+}
+.search-icon {
+  display: inline-block;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4'%3E%3Ccircle cx='6.6' cy='6.6' r='4.4'/%3E%3Cpath d='m10 10 4 4'/%3E%3C/svg%3E")
+    center/contain no-repeat;
+}
+button:has(> .search-icon) {
+  display: inline-grid;
+  place-items: center;
+  padding: 5px;
+}
+.quick-open {
+  inset: 9px 0 auto;
+  margin: 0 auto;
+  width: min(570px, calc(100vw - 12px));
+  max-width: none;
+  max-height: 85vh;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--popup);
+  color: var(--fg);
+  box-shadow: 0 6px 22px #0005;
+  font: inherit;
+}
+.quick-open::backdrop {
+  background: transparent;
+}
+.quick-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 6px;
+  background: var(--surface);
+  border: 1px solid var(--focus);
+  border-radius: 3px;
+}
+.quick-field input {
+  outline: none;
+  border: 0;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  padding: 5px 0;
+}
+.quick-field button {
+  font-size: 15px;
+}
+.quick-scope {
+  color: var(--muted);
+  font-size: 11px;
+  padding: 7px 5px;
+  overflow-wrap: anywhere;
+}
+#quick-results {
+  overflow: auto;
+  max-height: min(57vh, 360px);
+}
+#quick-results [role='option'] {
+  cursor: pointer;
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  min-height: 25px;
+  padding: 4px 6px;
+  border-radius: 3px;
+}
+#quick-results [aria-selected='true'] {
+  background: var(--chosen);
+  color: var(--chosen-fg);
+}
+#quick-results span,
+#quick-results small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#quick-results small {
+  flex: 1 4 auto;
+  color: var(--muted);
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.quick-icon {
+  min-width: 18px;
+  text-align: center;
+  color: var(--type);
+  font: 600 11px var(--mono);
+}
+.quick-icon.symbol {
+  color: var(--control);
+}
+
+@media (max-width: 480px) {
+  #quick-results [role='option'] {
+    display: grid;
+    grid-template-columns: 19px minmax(0, 1fr);
+    gap: 1px 5px;
+  }
+  #quick-results small {
+    grid-column: 2;
+  }
+}
+
+.tool-panel { display: block; overflow: auto; padding: 8px 10px; background: var(--sidebar); }
+.tool-panel h1 { font-size: 13px; margin: 0 0 6px; }
+.tool-panel h2 { font-size: 13px; overflow-wrap: anywhere; }
+.tool-panel h3, .tool-panel .scope { font-size: 11px; color: var(--muted); }
+.tool-panel main button { display: block; text-align: left; width: 100%; padding: 4px; }
+.tool-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+
+.task-output { flex: 0 1 auto; max-height: 45vh; overflow: auto; border-top: 1px solid var(--border); padding: 6px; }
+.task-output h2 { font-size: 12px; overflow-wrap: anywhere; }
+.task-output pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.tree-actions { display: none; margin-left: auto; flex: none; }
+[aria-selected="true"] > .tree-actions { display: flex; }
+.tree-actions button { padding: 2px 4px; font-size: 11px; }
+</style>
     <style>
       body {
         background: var(--sidebar);
@@ -223,6 +425,884 @@
         <button type="button" id="cancel-add">Cancel</button><button type="submit" id="confirm-add">Add</button>
       </form>
     </dialog>
-    <script type="module" src="./main.js"></script>
+    <script type="module">// panel/packages.js
+async function managePackages(request2, context, changed) {
+  const dialog = document.querySelector("#package-dialog");
+  const query = dialog.querySelector("input"), list = dialog.querySelector("#package-list");
+  const versions = dialog.querySelector("#package-version"), status = dialog.querySelector("[role=status]");
+  const add = dialog.querySelector("#package-add"), remove = dialog.querySelector("#package-remove");
+  const installed = dialog.querySelector("#installed-packages"), close = dialog.querySelector("#package-close");
+  const search = dialog.querySelector("form");
+  let sequence = 0, busy = false;
+  query.value = "";
+  list.replaceChildren();
+  versions.replaceChildren();
+  installed.replaceChildren();
+  status.textContent = "";
+  add.disabled = remove.disabled = true;
+  close.onclick = () => dialog.close();
+  dialog.oncancel = (event) => {
+    if (busy) event.preventDefault();
+  };
+  dialog.onclose = () => {
+    sequence++;
+  };
+  dialog.showModal();
+  async function installedList() {
+    const rows = await request2("installedPackages", context);
+    if (!dialog.open) return;
+    installed.replaceChildren(...rows.map((id) => new Option(id, id)));
+    remove.disabled = !rows.length;
+  }
+  async function searchFeed(exact) {
+    const current = ++sequence;
+    const term = exact ? list.value : query.value.trim();
+    add.disabled = true;
+    versions.replaceChildren();
+    if (!exact) list.replaceChildren();
+    if (!term) return;
+    status.textContent = "Searching configured package sources\u2026";
+    try {
+      const { rows, warnings } = await request2("packageSearch", { ...context, query: term, exact });
+      if (current !== sequence) return;
+      status.textContent = warnings.join("\n") || (rows.length ? "" : "No packages found.");
+      if (exact) {
+        versions.replaceChildren(...rows.map((row) => new Option(row.version, row.version)));
+        add.disabled = !rows.length;
+      } else {
+        list.replaceChildren(...rows.map((row) => new Option(row.id, row.id)));
+        if (rows.length) await searchFeed(true);
+      }
+    } catch (error) {
+      if (current === sequence) status.textContent = error.message;
+    }
+  }
+  search.onsubmit = (event) => {
+    event.preventDefault();
+    if (!busy) void searchFeed(false);
+  };
+  list.onchange = () => searchFeed(true);
+  async function change(action) {
+    if (busy) return;
+    busy = true;
+    sequence++;
+    dialog.querySelector("fieldset").disabled = close.disabled = true;
+    status.textContent = "Updating project and restoring dependencies\u2026";
+    try {
+      const result = await request2("changePackage", { ...context, action, id: action === "remove" ? installed.value : list.value, version: versions.value });
+      status.textContent = result.message;
+      await installedList();
+      await changed();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      busy = false;
+      dialog.querySelector("fieldset").disabled = close.disabled = false;
+    }
+  }
+  add.onclick = () => change("add");
+  remove.onclick = () => change("remove");
+  try {
+    await installedList();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+// panel/startup.js
+function startupProjects(request2, startTask2, model2) {
+  const remembered = /* @__PURE__ */ new Map();
+  return async function start(selected) {
+    const { workspaceId } = model2();
+    const key = "csharp.startup." + workspaceId;
+    let previous = remembered.get(key);
+    try {
+      previous ??= JSON.parse(localStorage.getItem(key));
+    } catch {
+    }
+    if (!selected && previous && model2().projects.includes(previous.target))
+      return startTask2("run", previous.target, { profile: previous.profile });
+    const dialog = document.querySelector("#startup-dialog"), projects = document.querySelector("#startup-project");
+    const profiles = document.querySelector("#launch-profile"), form = dialog.querySelector("form");
+    const submit = form.querySelector("[type=submit]"), status = form.querySelector("[role=status]");
+    projects.replaceChildren(...model2().projects.map((path) => new Option(path, path)));
+    if (selected) projects.value = selected;
+    document.querySelector("#cancel-startup").onclick = () => dialog.close();
+    let generation2 = 0;
+    async function refresh2() {
+      const current = ++generation2;
+      submit.disabled = true;
+      status.textContent = "Reading launch profiles\u2026";
+      profiles.replaceChildren(new Option("No launch profile", ""));
+      try {
+        const rows = await request2("launchProfiles", { workspaceId, target: projects.value });
+        if (generation2 !== current || !dialog.open) return;
+        for (const profile of rows) profiles.add(new Option(profile, profile));
+        profiles.value = previous?.target === projects.value && rows.includes(previous.profile) ? previous.profile : rows[0] || "";
+        status.textContent = "";
+        submit.disabled = false;
+      } catch (error) {
+        if (current === generation2) status.textContent = error.message;
+      }
+    }
+    projects.onchange = refresh2;
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (submit.disabled || model2().workspaceId !== workspaceId) return;
+      const selection = { target: projects.value, profile: profiles.value };
+      remembered.set(key, selection);
+      try {
+        localStorage.setItem(key, JSON.stringify(selection));
+      } catch {
+      }
+      dialog.close();
+      startTask2("run", selection.target, { profile: selection.profile });
+    };
+    dialog.showModal();
+    await refresh2();
+  };
+}
+
+// panel/authoring.js
+async function addDialog(request2, context, refresh2) {
+  const field = (id) => document.getElementById(id);
+  const dialog = field("add-dialog"), kind = field("add-kind"), choices = field("add-template");
+  const name = field("add-name"), submit = field("confirm-add"), status = field("add-status");
+  const form = dialog.querySelector("form");
+  field("add-title").textContent = context.project ? "Add C# file" : "Add project";
+  field("cancel-add").onclick = () => dialog.close();
+  name.value = "";
+  status.textContent = "Loading\u2026";
+  submit.disabled = true;
+  kind.replaceChildren();
+  choices.replaceChildren();
+  dialog.showModal();
+  let cancelled = false;
+  dialog.onclose = () => {
+    cancelled = true;
+  };
+  let options;
+  try {
+    options = await request2("authoringOptions", context);
+  } catch (error) {
+    if (!cancelled) status.textContent = error.message;
+    return;
+  }
+  if (cancelled || !dialog.open) return;
+  const modes = context.project ? [["New file", "file"]] : [["New project", "project"], ["Existing project", "existing"]];
+  kind.replaceChildren(...modes.map(([label, value]) => new Option(label, value)));
+  function populate() {
+    const existing = kind.value === "existing";
+    const items = existing ? options.existing : context.project ? options.fileTypes : options.templates;
+    field("template-label").textContent = existing ? "Workspace project" : "Template";
+    choices.replaceChildren(...items.map((item) => typeof item === "string" ? new Option(item, item) : new Option(item.label, item.value)));
+    field("name-label").hidden = existing;
+    name.disabled = existing;
+    submit.disabled = !items.length;
+    status.textContent = items.length ? "" : "No matching projects or templates.";
+  }
+  kind.onchange = populate;
+  populate();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    field("cancel-add").disabled = true;
+    dialog.oncancel = (event2) => event2.preventDefault();
+    status.textContent = "Adding\u2026";
+    try {
+      const result = await request2("addItem", {
+        ...context,
+        name: name.value.trim(),
+        ...kind.value === "existing" ? { existing: choices.value } : { template: choices.value }
+      });
+      dialog.close();
+      await refresh2(result);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+      field("cancel-add").disabled = false;
+      dialog.oncancel = null;
+    }
+  };
+}
+
+// panel/tasks.js
+function taskOutput(request2, section, currentWorkspace) {
+  const title = section.querySelector("h2"), output = section.querySelector("pre");
+  const problems = section.querySelector("div"), cancel = section.querySelector("button");
+  let current = null, sequence = 0;
+  cancel.onclick = () => {
+    if (current?.token) request2("cancelTask", { token: current.token }).catch((error) => {
+      output.textContent = error.message;
+    });
+  };
+  return async function start(action, target, extra = {}) {
+    if (current?.workspaceId === currentWorkspace()) return;
+    const generation2 = ++sequence, workspaceId = currentWorkspace();
+    current = { workspaceId };
+    const label = { restore: "Restore", build: "Build saved files", clean: "Clean", rebuild: "Rebuild", watch: "Watch", run: "Run", discover: "Discover tests", test: "Run tests", debugTest: "Debug test", coverage: "Run with coverage" }[action];
+    section.hidden = false;
+    title.textContent = label + " \xB7 " + target;
+    output.textContent = "Starting\u2026";
+    problems.replaceChildren();
+    cancel.textContent = action === "run" || action === "watch" ? "Stop" : "Cancel";
+    cancel.hidden = true;
+    try {
+      const { token } = await request2("startTask", { workspaceId, target, action, ...extra });
+      if (generation2 !== sequence) return;
+      current.token = token;
+      cancel.hidden = false;
+      for (; ; ) {
+        const result = await request2("taskStatus", { token });
+        if (sequence !== generation2 || currentWorkspace() !== workspaceId) return;
+        title.textContent = label + " \xB7 " + target + " \xB7 " + result.state;
+        output.textContent = result.output;
+        if (result.state !== "running") {
+          for (let offset = 0; offset < result.errorCount; offset += 40) {
+            const labels = await request2("taskErrors", { token, offset });
+            if (sequence !== generation2 || currentWorkspace() !== workspaceId) return;
+            labels.forEach((label2, i) => {
+              const button = document.createElement("button");
+              button.textContent = label2;
+              button.onclick = () => request2("openBuildError", { token, index: offset + i }).catch((e) => {
+                output.textContent = e.message;
+              });
+              problems.append(button);
+            });
+          }
+          return { ...result, token };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+    } catch (error) {
+      if (sequence === generation2) output.textContent = error.message;
+    } finally {
+      if (sequence === generation2) {
+        current = null;
+        cancel.hidden = true;
+      }
+    }
+  };
+}
+
+// src/quick-open.js
+var kinds = {
+  5: ["C", "Class"],
+  6: ["\u0192", "Method"],
+  7: ["P", "Property"],
+  8: ["F", "Field"],
+  9: ["\u0192", "Constructor"],
+  10: ["E", "Enum"],
+  11: ["I", "Interface"],
+  14: ["K", "Constant"],
+  22: ["S", "Struct"],
+  23: ["S", "Struct"],
+  24: ["E", "Event"]
+};
+function quickOpen(request2) {
+  if (document.querySelector(".quick-open")) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "quick-open";
+  dialog.setAttribute("aria-label", "Quick Open");
+  dialog.innerHTML = `<div class="quick-field"><i class="search-icon" aria-hidden="true"></i>
+    <input role="combobox" aria-label="Search files or symbols" autocomplete="off" spellcheck="false"
+      aria-expanded="true" aria-controls="quick-results" placeholder="Search files or type # for symbols\u2026">
+    <button aria-label="Close Quick Open" title="Close">\xD7</button></div>
+    <div class="quick-scope" role="status"></div><div id="quick-results" role="listbox" aria-label="Results"></div>`;
+  const more = document.createElement("button");
+  more.textContent = "Show more results";
+  more.hidden = true;
+  dialog.append(more);
+  document.body.append(dialog);
+  const input = dialog.querySelector("input"), list = dialog.querySelector("[role=listbox]");
+  const scope = dialog.querySelector("[role=status]");
+  const ready = request2("startSearch", {});
+  let current, timer, rows = [], selected = -1, opening = false;
+  function select(index, scroll) {
+    list.children[selected]?.setAttribute("aria-selected", "false");
+    selected = index;
+    const row = list.children[index];
+    if (!row) return input.removeAttribute("aria-activedescendant");
+    row.setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", row.id);
+    if (scroll) row.scrollIntoView({ block: "nearest" });
+  }
+  async function open(index) {
+    if (opening || !rows[index]) return;
+    const row = rows[index];
+    opening = true;
+    try {
+      const session = await ready;
+      await request2("openSearch", { token: session.token, path: row.path, range: row.range ?? null });
+      dialog.close();
+    } catch (error) {
+      scope.textContent = error.message;
+    } finally {
+      opening = false;
+    }
+  }
+  async function search(query, controller, offset = 0) {
+    try {
+      const session = await ready;
+      if (controller.signal.aborted) return;
+      const symbols = query.startsWith("#");
+      const context = symbols ? session.target : session.workspace;
+      const label = (symbols ? "Symbols" : "Files") + " \xB7 " + (context || "Open a C# project file");
+      scope.textContent = label;
+      if (symbols && !query.slice(1).trim()) return;
+      const result = await request2("search", { token: session.token, query, offset }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (symbols && result.target) scope.textContent = "Symbols \xB7 " + result.target;
+      if (symbols && !result.target) return;
+      rows = offset ? rows.concat(result.rows) : result.rows;
+      more.hidden = !result.more;
+      more.disabled = false;
+      if (!rows.length) scope.textContent += " \xB7 No matches";
+      const fragment = document.createDocumentFragment();
+      for (const [i, row] of result.rows.entries()) {
+        const index = offset + i;
+        const option = document.createElement("div");
+        option.id = "quick-option-" + index;
+        option.setAttribute("role", "option");
+        const glyph = document.createElement("span"), name = document.createElement("span");
+        const detail = document.createElement("small");
+        const kind = row.kind ? kinds[row.kind] || ["\u25C7", "Symbol"] : /\.csx?$/i.test(row.name) ? ["C#", "C# file"] : ["\u25A4", "File"];
+        glyph.className = "quick-icon" + (row.kind ? " symbol" : "");
+        glyph.textContent = kind[0];
+        glyph.title = kind[1];
+        name.textContent = row.name;
+        detail.textContent = symbols ? [row.detail, row.path].filter(Boolean).join(" \xB7 ") : row.detail === "." ? "" : row.detail;
+        option.title = [kind[1], row.name, detail.textContent].filter(Boolean).join(" \xB7 ");
+        option.append(glyph, name, detail);
+        option.onpointermove = () => select(index, false);
+        option.onmousedown = (e) => e.preventDefault();
+        option.onclick = () => open(index);
+        fragment.append(option);
+      }
+      if (offset) list.append(fragment);
+      else list.replaceChildren(fragment);
+      select(rows.length ? offset : -1, Boolean(offset));
+      if (offset) input.focus();
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        more.disabled = false;
+        scope.textContent = error.message;
+      }
+    }
+  }
+  function update() {
+    current?.abort();
+    clearTimeout(timer);
+    current = new AbortController();
+    rows = [];
+    more.hidden = true;
+    list.replaceChildren();
+    select(-1);
+    const query = input.value;
+    if (query.startsWith("#")) timer = setTimeout(search, 65, query, current);
+    else search(query, current);
+  }
+  more.onclick = () => {
+    more.disabled = true;
+    search(input.value, current, rows.length);
+  };
+  input.oninput = update;
+  input.onkeydown = (event) => {
+    if (event.key === "Enter") open(selected);
+    else if (event.key === "ArrowDown") select(Math.min(rows.length - 1, selected + 1), true);
+    else if (event.key === "ArrowUp") select(Math.max(0, selected - 1), true);
+    else return;
+    event.preventDefault();
+  };
+  dialog.querySelector("button").onclick = () => dialog.close();
+  function finish() {
+    window.removeEventListener("pagehide", finish);
+    clearTimeout(timer);
+    current?.abort();
+    dialog.remove();
+    ready.then(({ token }) => request2("endSearch", { token })).catch(() => {
+    });
+  }
+  dialog.onclose = finish;
+  window.addEventListener("pagehide", finish, { once: true });
+  dialog.showModal();
+  input.focus();
+  update();
+}
+
+// panel/main.js
+var tree = document.querySelector("#tree");
+var picker = document.querySelector("#solution");
+var message = document.querySelector("#message");
+var workspaces = /* @__PURE__ */ new Map();
+function iconFor(kind, expanded) {
+  const ns = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(ns, "svg");
+  icon.setAttribute("class", "icon");
+  icon.setAttribute("viewBox", "0 0 16 16");
+  icon.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#glyph-" + (kind === "folder" && expanded ? "folder-open" : kind));
+  icon.append(use);
+  return icon;
+}
+var basename = (path) => path.split(/[\\/]/).pop();
+var generation = 0;
+var model;
+var state;
+var files;
+var dependencies;
+var visible = [];
+async function request(name, input, options) {
+  const reply = await orca.plugin.request(name, input, { timeoutMs: 12e4, ...options });
+  if (reply.error) throw Error(reply.error);
+  return reply.value;
+}
+var startTask = taskOutput(request, document.querySelector("#task-output"), () => model?.workspaceId);
+var startup = startupProjects(request, startTask, () => model);
+document.querySelector("#run-startup").onclick = () => startup().catch((error) => {
+  message.textContent = error.message;
+});
+function remember(change) {
+  request("treeState", { workspaceId: model.workspaceId, solution: model.solution, ...change }).catch(
+    (error) => {
+      message.textContent = error.message;
+    }
+  );
+}
+function node(kind, label, parent, identity, data = {}) {
+  const key = (parent?.key || "") + "/" + kind + ":" + encodeURIComponent(identity);
+  return { kind, label, parent, key, children: [], solution: parent?.solution ?? null, ...data };
+}
+function sourceTree(project, items) {
+  const folders = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const parts = item.display.split("/");
+    const name = parts.pop();
+    let parent = project;
+    for (const part of parts.filter(Boolean)) {
+      const key = JSON.stringify([parent.key, part]);
+      if (!folders.has(key)) {
+        const folder = node("folder", part, parent, part, { project: project.path, directory: [parent.directory, part].filter(Boolean).join("/") });
+        folders.set(key, folder);
+        parent.children.push(folder);
+      }
+      parent = folders.get(key);
+    }
+    parent.children.push(node("file", name, parent, item.path, { path: item.path, project: project.path }));
+  }
+  for (const folder of [project, ...folders.values()])
+    folder.children.sort(
+      (a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || a.label.localeCompare(b.label)
+    );
+}
+function projectNode(path, parent) {
+  const project = node("project", basename(path).replace(/\.csproj$/i, ""), parent, path, { path });
+  if (files.get(path)?.data) sourceTree(project, files.get(path).data);
+  const refs = node("dependencies", "Dependencies", project, "dependencies", { project: path });
+  project.children.unshift(refs);
+  const data = dependencies.get(path)?.data;
+  if (data) {
+    for (const [label, entries] of Object.entries(data.groups)) {
+      const group = node("folder", label, refs, label);
+      for (const entry of entries) group.children.push(node("reference", entry, group, entry));
+      if (label === "Packages" && data.missing.length)
+        group.children.push(node("reference", "Restore required \xB7 " + data.missing.join(", "), group, "restore"));
+      refs.children.push(group);
+    }
+  }
+  return project;
+}
+function solutionTree(layout) {
+  const root = node("solution", basename(layout.solution), null, layout.solution, { solution: layout.solution, path: layout.solution });
+  if (layout.error) return root;
+  const folders = /* @__PURE__ */ new Map([["/", root]]);
+  function folderAt(path) {
+    let parent = root, prefix = "/";
+    for (const name of (path || "").split("/").filter(Boolean)) {
+      prefix += name + "/";
+      if (!folders.has(prefix)) {
+        const folder = node("folder", name, parent, name, { solutionFolder: prefix });
+        folders.set(prefix, folder);
+        parent.children.push(folder);
+      }
+      parent = folders.get(prefix);
+    }
+    return parent;
+  }
+  for (const entry of layout.folders) {
+    const folder = folderAt(entry.path);
+    for (const path of entry.items)
+      folder.children.push(node("item", basename(path), folder, path, { path }));
+  }
+  for (const project of layout.projects) {
+    const folder = folderAt(project.folder);
+    folder.children.push(projectNode(project.path, folder));
+  }
+  for (const folder of folders.values())
+    folder.children.sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || a.label.localeCompare(b.label));
+  return root;
+}
+function highlightBranch(row) {
+  const branch = state.expanded.has(row.key) ? row : row.parent;
+  const depth = branch ? visible.find((r) => r.key === branch.key)?.level : 0;
+  tree.style.setProperty("--branch-x", 10 + (depth - 1) * 13 + "px");
+  for (let i = 0; i < visible.length; i++)
+    tree.children[i].classList.toggle("in-branch", Boolean(branch && visible[i].key.startsWith(branch.key + "/")));
+}
+function treeRoots() {
+  const roots = model.layouts.map(solutionTree);
+  for (const path of model.looseProjects) roots.push(projectNode(path, null));
+  return roots;
+}
+function render(focus = tree.contains(document.activeElement)) {
+  const roots = treeRoots();
+  visible = [];
+  function add(row2, level) {
+    visible.push({ ...row2, level });
+    if (state.expanded.has(row2.key)) row2.children.forEach((child) => add(child, level + 1));
+  }
+  roots.forEach((row2) => add(row2, 1));
+  collapseButton.disabled = !visible.length;
+  const selected = visible.find((row2) => row2.key === state.selected) || visible[0];
+  const row = selected;
+  const commandsAvailable = row?.kind === "solution" || row?.kind === "project";
+  document.querySelector("#more-tools").hidden = !commandsAvailable;
+  if (commandsAvailable) {
+    const more = document.querySelector("#more-project");
+    more.replaceChildren();
+    more.setAttribute("aria-label", "More project commands");
+    more.add(new Option("More\u2026", ""));
+    const commands = [["Clean", "clean"], ["Rebuild", "rebuild"]];
+    if (row.kind === "project") commands.push(["Watch", "watch"], ["NuGet packages\u2026", "packages"], ["Set startup project\u2026", "startup"]);
+    for (const [label, value] of commands) more.add(new Option(label, value));
+    more.onclick = more.onkeydown = (event) => event.stopPropagation();
+    more.onchange = () => {
+      const action = more.value;
+      more.value = "";
+      if (action === "packages") managePackages(
+        request,
+        { workspaceId: model.workspaceId, project: row.path },
+        () => refresh(void 0, void 0, true)
+      ).catch((error) => {
+        message.textContent = error.message;
+      });
+      else if (action === "startup") startup(row.path).catch((error) => {
+        message.textContent = error.message;
+      });
+      else if (action) startTask(action, row.path);
+    };
+  }
+  const addButton = document.querySelector("#add-item");
+  const project = selected?.kind === "project" ? selected.path : selected?.project;
+  const canAdd = selected && (selected.kind === "project" || selected.kind === "solution" || selected.directory || selected.solutionFolder);
+  addButton.disabled = !canAdd;
+  addButton.onclick = () => addDialog(request, {
+    workspaceId: model.workspaceId,
+    solution: selected.solution,
+    project,
+    folder: selected.directory || selected.solutionFolder
+  }, async (result) => {
+    await refresh(void 0, void 0, true);
+    if (result.path) {
+      setActiveFile(result);
+      await revealActiveFile();
+    }
+  }).catch((error) => {
+    message.textContent = error.message;
+  });
+  tree.replaceChildren(
+    ...visible.map((row2) => {
+      const el = document.createElement("div");
+      el.setAttribute("role", "treeitem");
+      el.setAttribute("aria-level", row2.level);
+      el.setAttribute("aria-selected", row2 === selected);
+      el.setAttribute("aria-label", row2.label);
+      el.tabIndex = row2 === selected ? 0 : -1;
+      const branch = row2.kind === "project" || row2.kind === "dependencies" || row2.children.length > 0;
+      if (branch) el.setAttribute("aria-expanded", state.expanded.has(row2.key));
+      el.style.setProperty("--indent", (row2.level - 1) * 13 + "px");
+      const arrow = document.createElement("span"), icon = iconFor(row2.kind, state.expanded.has(row2.key)), label = document.createElement("span");
+      arrow.className = "arrow";
+      label.className = "name";
+      label.textContent = row2.label;
+      el.title = row2.path || row2.label;
+      el.append(arrow, icon, label);
+      if (row2.kind === "project" || row2.kind === "solution") {
+        const actions = document.createElement("span");
+        actions.className = "tree-actions";
+        for (const [action, label2] of [["restore", "Restore"], ["build", "Build"]]) {
+          const button = document.createElement("button");
+          button.textContent = label2;
+          button.title = label2 + " " + row2.path;
+          button.onclick = (event) => {
+            event.stopPropagation();
+            startTask(action, row2.path);
+          };
+          button.onkeydown = (event) => event.stopPropagation();
+          actions.append(button);
+        }
+        el.append(actions);
+      }
+      const cache = row2.kind === "project" ? files : row2.kind === "dependencies" ? dependencies : null;
+      const projectPath = row2.kind === "project" ? row2.path : row2.project;
+      const projectState = state.expanded.has(row2.key) && cache?.get(projectPath);
+      if (projectState?.pending) {
+        el.setAttribute("aria-busy", "true");
+        const spinner = document.createElement("span");
+        spinner.className = "spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        el.append(spinner);
+      }
+      if (projectState?.error) {
+        const retry = document.createElement("button");
+        retry.className = "retry";
+        retry.textContent = "Retry";
+        retry.setAttribute("aria-label", "Retry loading " + row2.label);
+        el.title = retry.title = projectState.error;
+        retry.onclick = (event) => {
+          event.stopPropagation();
+          el.focus();
+          cache.delete(projectPath);
+          loadRow(row2);
+        };
+        retry.onkeydown = (event) => event.stopPropagation();
+        el.append(retry);
+      }
+      let focusTimer;
+      el.onblur = () => clearTimeout(focusTimer);
+      el.onfocus = () => {
+        if (row2.kind === "project") focusTimer = setTimeout(() => {
+          if (document.activeElement === el) warmProject(row2);
+        }, 120);
+        if (state.selected !== row2.key) remember({ selected: row2.key });
+        state.selected = row2.key;
+        highlightBranch(row2);
+        for (const child of tree.children) {
+          child.tabIndex = child === el ? 0 : -1;
+          child.setAttribute("aria-selected", child === el);
+        }
+      };
+      el.onclick = () => {
+        el.focus();
+        activate(row2);
+      };
+      el.onkeydown = (e) => {
+        const index = visible.indexOf(row2);
+        let dest;
+        switch (e.key) {
+          case "ArrowDown":
+            dest = index + 1;
+            break;
+          case "ArrowUp":
+            dest = index - 1;
+            break;
+          case "Home":
+            dest = 0;
+            break;
+          case "End":
+            dest = visible.length - 1;
+            break;
+          case "ArrowLeft":
+            if (state.expanded.has(row2.key)) activate(row2);
+            else dest = visible.findIndex((r) => r.key === row2.parent?.key);
+            break;
+          case "ArrowRight":
+            if (branch && !state.expanded.has(row2.key)) activate(row2);
+            else if (visible[index + 1]?.parent?.key === row2.key) dest = index + 1;
+            break;
+          case "Enter":
+          case " ":
+            activate(row2);
+            break;
+          default:
+            return;
+        }
+        e.preventDefault();
+        tree.children[dest]?.focus();
+      };
+      return el;
+    })
+  );
+  if (focus) tree.querySelector('[tabindex="0"]')?.focus();
+}
+function loadRow(row) {
+  return row.kind === "project" ? loadProject(row.path) : loadOnce(dependencies, row.project, () => request("projectDependencies", {
+    workspaceId: model.workspaceId,
+    project: row.project
+  }));
+}
+function loadVisible() {
+  return Promise.all(visible.filter((row) => state.expanded.has(row.key) && (row.kind === "project" || row.kind === "dependencies")).map(loadRow));
+}
+function loadOnce(cache, project, fetchData) {
+  if (cache.has(project)) return cache.get(project).pending;
+  const current = generation;
+  const entry = {};
+  cache.set(project, entry);
+  entry.pending = fetchData().then((data) => {
+    cache.set(project, { data });
+  }, (error) => {
+    cache.set(project, { error: error.message });
+  }).finally(() => {
+    if (current === generation && (cache === files || cache === dependencies)) render();
+  });
+  render();
+  return entry.pending;
+}
+function loadProject(project) {
+  return loadOnce(files, project, async () => {
+    const current = generation;
+    const items = [];
+    let page;
+    do {
+      page = await request("projectFiles", { workspaceId: model.workspaceId, project, offset: items.length });
+      if (current !== generation) return;
+      items.push(...page.items);
+    } while (items.length < page.total);
+    return items;
+  });
+}
+function warmProject(row) {
+  void request("warmProject", { workspaceId: model.workspaceId, solution: row.solution, project: row.path }).catch(() => {
+  });
+}
+async function activate(row) {
+  const current = generation;
+  if (row.kind === "file" || row.kind === "item") {
+    try {
+      const input = { workspaceId: model.workspaceId, solution: row.solution, path: row.path };
+      if (row.kind === "item") await request("openSolutionItem", input);
+      else await request("openSource", { ...input, project: row.project });
+    } catch (error) {
+      if (current === generation) message.textContent = error.message;
+    }
+    return;
+  }
+  if (row.kind !== "project" && row.kind !== "dependencies" && !row.children.length) return;
+  if (state.expanded.has(row.key)) state.expanded.delete(row.key);
+  else {
+    state.expanded.add(row.key);
+    if (row.kind === "project") warmProject(row);
+  }
+  remember(state.expanded.has(row.key) ? { expanded: row.key } : { collapsed: row.key });
+  render(true);
+  await loadVisible();
+}
+async function refresh(solution, workspaceId, force = false) {
+  const current = ++generation;
+  const focused = tree.contains(document.activeElement);
+  tree.setAttribute("aria-busy", "true");
+  message.textContent = "Loading\u2026";
+  try {
+    const input = solution === void 0 ? { refresh: force } : { solution, workspaceId };
+    const next = await request("solutions", input);
+    if (current !== generation) return;
+    if (model?.workspaceId !== next.workspaceId) document.querySelector("#task-output").hidden = true;
+    model = next;
+    setActiveFile(next.activeFile);
+    files = /* @__PURE__ */ new Map();
+    dependencies = /* @__PURE__ */ new Map();
+    const key = JSON.stringify([model.workspaceId, model.solution]);
+    if (!workspaces.has(key)) {
+      const expanded = new Set(model.tree?.expanded);
+      if (!model.tree && model.solution) {
+        const root = node("solution", "", null, model.solution);
+        expanded.add(root.key);
+        remember({ expanded: root.key });
+      }
+      workspaces.set(key, { expanded, selected: model.tree?.selected ?? null });
+    }
+    state = workspaces.get(key);
+    picker.replaceChildren(
+      new Option("All solutions and projects", ""),
+      ...model.solutions.map((s) => new Option(s, s))
+    );
+    picker.value = model.solution || "";
+    picker.hidden = model.solutions.length <= 1;
+    const errors = model.layouts.filter((layout) => layout.error).map((layout) => layout.solution + " \xB7 " + layout.error);
+    message.textContent = errors.join("\n") || (model.projects.length || model.layouts.length ? "" : "No C# projects");
+    render(false);
+    await loadVisible();
+    if (current === generation && focused) render(true);
+  } catch (error) {
+    if (current !== generation) return;
+    setActiveFile(null);
+    collapseButton.disabled = true;
+    tree.replaceChildren();
+    picker.hidden = true;
+    message.textContent = error.message;
+  } finally {
+    if (current === generation) tree.setAttribute("aria-busy", "false");
+  }
+}
+var collapseButton = document.querySelector("#collapse");
+collapseButton.onclick = () => {
+  let selected = visible.find((row) => row.key === state.selected) || visible[0];
+  while (selected.parent && selected.parent.kind !== "solution") selected = selected.parent;
+  state.expanded = new Set(model.layouts.map((layout) => node("solution", "", null, layout.solution).key));
+  state.selected = selected.key;
+  remember({ expandedKeys: [...state.expanded], selected: selected.key });
+  render(true);
+};
+var revealButton = document.querySelector("#reveal");
+var active;
+function setActiveFile(file) {
+  active = file;
+  revealButton.disabled = !file;
+}
+async function revealActiveFile() {
+  const file = active;
+  if (!file) return;
+  const workspaceId = model.workspaceId;
+  if (model.solution && model.solution !== file.target)
+    await refresh(model.solutions.includes(file.target) ? file.target : "", workspaceId);
+  if (model.workspaceId !== workspaceId || active?.path !== file.path || active?.project !== file.project) return;
+  const current = generation;
+  await loadProject(file.project);
+  if (generation !== current || active?.path !== file.path || active?.project !== file.project) return;
+  const roots = treeRoots();
+  const root = roots.find((r) => r.path === file.target) || roots.find((r) => r.path === file.project);
+  function find(row) {
+    if (row.kind === "file") return row.path === file.path && row.project === file.project ? row : null;
+    if (row.kind === "project" && row.path !== file.project) return null;
+    for (const child of row.children) {
+      const match2 = find(child);
+      if (match2) return match2;
+    }
+  }
+  const match = root && find(root);
+  if (!match) return;
+  for (let parent = match.parent; parent; parent = parent.parent) {
+    if (!state.expanded.has(parent.key)) {
+      state.expanded.add(parent.key);
+      remember({ expanded: parent.key });
+    }
+  }
+  state.selected = match.key;
+  remember({ selected: match.key });
+  render(true);
+  tree.querySelector('[tabindex="0"]').scrollIntoView({ block: "nearest" });
+}
+revealButton.onclick = () => revealActiveFile().catch((error) => {
+  message.textContent = error.message;
+});
+orca.plugin.on("dependenciesChanged", ({ workspaceId }) => {
+  if (model?.workspaceId !== workspaceId) return;
+  dependencies = /* @__PURE__ */ new Map();
+  render();
+  loadVisible();
+});
+orca.plugin.on("activeFile", ({ workspaceId, file }) => {
+  if (model?.workspaceId === workspaceId) setActiveFile(file);
+});
+document.querySelector("#quick").onclick = () => quickOpen(request);
+picker.onchange = () => refresh(picker.value, model.workspaceId);
+document.querySelector("#refresh").onclick = () => refresh(void 0, void 0, true);
+orca.on("workspace.changed", () => refresh(void 0, void 0, true));
+refresh();
+</script>
   </body>
 </html>
