@@ -4,9 +4,17 @@ A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a 
 
 ![Peek References showing the callers of a C# method, with Solution Explorer on the right](docs/peek-references.png)
 
-## Install from the Orca community directory
+## Install C# for Orca
 
-Install the .NET 10 SDK, then open **Settings → Plugins** in Orca Desktop 1.4.285 or later. Select **C#** from publisher **gabisonia** and approve the trusted worker. The listing is at [C# for Orca](https://orca.dev/plugins/gabisonia/orca-csharp).
+You need Orca Desktop 1.4.285 or later and the .NET 10 SDK. To install the published v0.18.1 release directly from GitHub, run this command.
+
+```sh
+orca plugin install gabisonia/orca-csharp@v0.18.1
+```
+
+Review the workspace permissions, then run the approval command Orca prints. Open **Solution Explorer** in the right sidebar to select your solution.
+
+You can also check the plugin’s status in the community directory. Once indexed, it appears under **Settings → Plugins** as **C#** by **gabisonia**. The direct install command works while indexing is pending. [Marketplace listing status](https://orca.dev/plugins/gabisonia/orca-csharp)
 
 The first time a solution or language feature needs a helper, the worker uses your SDK to compile the included Roslyn, Solution Explorer, and Hot Reload sources and restore their NuGet dependencies. This needs access to NuGet on a fresh machine. The resulting helpers are reused from your user cache for that plugin version. Managed debugging also requires NetCoreDbg as described below.
 
@@ -114,6 +122,8 @@ orca plugin check ./dist/csharp --json
 ```
 
 The root manifest, `worker.mjs`, `editor/bundle.js`, and the four generated `index.html` files are the installable directory package. Edit the `template.html` files and the sources, run `npm run build`, and commit the refreshed outputs. Before tagging a release, run `orca plugin check .` and `orca plugin release-entry .` from a clean checkout. To exercise that checkout in the browser, run `CSHARP_TEST_PACKAGE=/path/to/checkout node --test tests/explorer.test.mjs` from your development tree.
+
+For each new directory release, bump the version, commit the verified package, and push a matching `vX.Y.Z` tag. The `orca-plugin` GitHub topic lets Orca discover the tag. Each listed version is pinned to its commit and content hash. [Orca publishing guide](https://orca.dev/plugins/add)
 
 To run the Hot Reload integration test, set `ORCA_NETCOREDBG` to the executable built by the setup script and run `ORCA_TEST_HOT_RELOAD=1 node --test tests/debugging.test.mjs` after building the plugin.
 
