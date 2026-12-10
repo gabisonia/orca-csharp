@@ -8,13 +8,14 @@ import { chromium } from 'playwright-core'
 import { dotnet, run } from '../src/worker/workspace.mjs'
 
 const fixture = fileURLToPath(new URL('./fixture', import.meta.url))
-const dist = process.env.CSHARP_BENCH_PACKAGE ? path.resolve(process.env.CSHARP_BENCH_PACKAGE) : fileURLToPath(new URL('../dist/csharp', import.meta.url))
+const packageDir = process.env.CSHARP_TEST_PACKAGE || process.env.CSHARP_BENCH_PACKAGE
+const dist = packageDir ? path.resolve(packageDir) : fileURLToPath(new URL('../dist/csharp', import.meta.url))
 const { createWorker } = await import(pathToFileURL(path.join(dist, 'worker.mjs')))
 const server = path.join(dist, 'server')
 
 test(
   'Solution Explorer opens Orca tabs and Roslyn popups follow the caret and keyboard',
-  { timeout: process.env.CSHARP_BENCH_PACKAGE ? 220000 : 100000 },
+  { timeout: packageDir ? 220000 : 100000 },
   async (t) => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-browser-csharp-')))
     t.after(() => rm(root, { recursive: true, force: true }))
@@ -228,7 +229,7 @@ test(
     let finishProjectLoad
     failProjectLoad = new Promise(resolve => { finishProjectLoad = resolve })
     // The community package builds its helpers on first use, within the panel's 120s request timeout.
-    if (process.env.CSHARP_BENCH_PACKAGE) await item('App').waitFor({ timeout: 120000 })
+    if (packageDir) await item('App').waitFor({ timeout: 120000 })
     await item('App').focus()
     await item('App').press('ArrowRight')
     await panel.locator('[aria-label="App"][aria-busy="true"]').waitFor()

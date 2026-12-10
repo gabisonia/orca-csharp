@@ -113,7 +113,7 @@ orca plugin validate ./dist/csharp --json
 orca plugin check ./dist/csharp --json
 ```
 
-The root manifest, `worker.mjs`, `editor/bundle.js`, and the four generated `index.html` files are the installable directory package. Edit the `template.html` files and the sources, run `npm run build`, and commit the refreshed outputs. Before tagging a release, run `orca plugin check .` and `orca plugin release-entry .` from a clean checkout.
+The root manifest, `worker.mjs`, `editor/bundle.js`, and the four generated `index.html` files are the installable directory package. Edit the `template.html` files and the sources, run `npm run build`, and commit the refreshed outputs. Before tagging a release, run `orca plugin check .` and `orca plugin release-entry .` from a clean checkout. To exercise that checkout in the browser, run `CSHARP_TEST_PACKAGE=/path/to/checkout node --test tests/explorer.test.mjs` from your development tree.
 
 To run the Hot Reload integration test, set `ORCA_NETCOREDBG` to the executable built by the setup script and run `ORCA_TEST_HOT_RELOAD=1 node --test tests/debugging.test.mjs` after building the plugin.
 
