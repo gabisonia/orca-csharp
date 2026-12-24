@@ -342,6 +342,18 @@ button:has(> .search-icon) {
       #message:empty {
         display: none;
       }
+      #toolchain {
+        color: var(--muted);
+        font-size: 11px;
+        padding: 0 12px;
+        margin: 0 0 4px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #toolchain.best-effort {
+        white-space: normal;
+      }
       #message {
         color: var(--muted);
         padding: 0 12px;
@@ -398,6 +410,7 @@ button:has(> .search-icon) {
       </button>
       <button id="refresh" title="Refresh Solution Explorer" aria-label="Refresh Solution Explorer">↻</button>
     </header>
+    <p id="toolchain" role="status" hidden></p>
     <select id="solution" aria-label="Choose a solution" hidden></select>
     <p id="message" role="status"></p>
     <div id="tree" role="tree" aria-label="Solution Explorer"></div>
@@ -836,6 +849,15 @@ function quickOpen(request2) {
 var tree = document.querySelector("#tree");
 var picker = document.querySelector("#solution");
 var message = document.querySelector("#message");
+var toolchainLine = document.querySelector("#toolchain");
+function showToolchain(next) {
+  toolchainLine.hidden = !next?.dotnet;
+  if (!next?.dotnet) return;
+  const install = ".NET SDK " + next.dotnet.sdkVersion + " \xB7 " + next.dotnet.path;
+  toolchainLine.textContent = next.toolchain?.notice ? next.toolchain.notice + " " + install : install;
+  toolchainLine.title = install;
+  toolchainLine.classList.toggle("best-effort", !!next.toolchain?.bestEffort);
+}
 var workspaces = /* @__PURE__ */ new Map();
 function iconFor(kind, expanded) {
   const ns = "http://www.w3.org/2000/svg";
@@ -1202,6 +1224,7 @@ async function refresh(solution, workspaceId, force = false) {
     if (current !== generation) return;
     if (model?.workspaceId !== next.workspaceId) document.querySelector("#task-output").hidden = true;
     model = next;
+    showToolchain(next);
     setActiveFile(next.activeFile);
     files = /* @__PURE__ */ new Map();
     dependencies = /* @__PURE__ */ new Map();
@@ -1230,6 +1253,7 @@ async function refresh(solution, workspaceId, force = false) {
   } catch (error) {
     if (current !== generation) return;
     setActiveFile(null);
+    showToolchain(null);
     collapseButton.disabled = true;
     tree.replaceChildren();
     picker.hidden = true;
@@ -1294,6 +1318,9 @@ orca.plugin.on("dependenciesChanged", ({ workspaceId }) => {
   dependencies = /* @__PURE__ */ new Map();
   render();
   loadVisible();
+});
+orca.plugin.on("toolchainChanged", ({ workspaceId }) => {
+  if (model?.workspaceId === workspaceId) refresh(void 0, void 0, true);
 });
 orca.plugin.on("activeFile", ({ workspaceId, file }) => {
   if (model?.workspaceId === workspaceId) setActiveFile(file);

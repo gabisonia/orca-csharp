@@ -4,15 +4,16 @@ import path from 'node:path'
 import os from 'node:os'
 import { mkdtemp, mkdir, realpath, readFile, writeFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { dotnet, run, indexWorkspace, solutionLayouts } from '../src/worker/workspace.mjs'
+import { indexWorkspace, solutionLayouts } from '../src/worker/workspace.mjs'
 import { projectAuthoring } from '../src/worker/authoring.mjs'
+import { dotnet } from './framework.mjs'
 
 const tree = fileURLToPath(new URL('../dist/csharp/server/', import.meta.url))
 for (const format of ['sln', 'slnx']) test('create and reopen projects and files in .' + format, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-authoring-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const ws = { id: 'local', root }, solution = 'Example.' + format
-  const cli = (...args) => run(dotnet(), args, { cwd: root })
+  const cli = (...args) => dotnet(args, { cwd: root })
   await cli('new', 'sln', '-n', 'Example', '--format', format)
   await cli('new', 'classlib', '-o', 'Initial', '--no-restore')
   await cli('sln', solution, 'add', 'Initial/Initial.csproj', '--solution-folder', 'Libraries')

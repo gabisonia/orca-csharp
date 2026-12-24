@@ -4,6 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/pr
 import path from 'node:path'
 import os from 'node:os'
 import { buildHelpers } from '../src/worker/helpers.mjs'
+import { dotnetFor } from '../src/worker/dotnet.mjs'
 
 const shared = { bundle: true, metafile: true, legalComments: 'eof' }
 const assets = [
@@ -32,7 +33,8 @@ await mkdir(path.join(out, 'editor'), { recursive: true })
 await mkdir(path.join(out, 'panel'), { recursive: true })
 const artifacts = await mkdtemp(path.join(os.tmpdir(), 'orca-csharp-build-'))
 try {
-  await buildHelpers(path.resolve('server'), path.resolve(out, 'server'), artifacts)
+  await rm(path.join(out, 'server'), { recursive: true, force: true })
+  await buildHelpers(path.resolve('server'), path.resolve(out, 'server'), artifacts, await dotnetFor(path.resolve('server')))
 } finally {
   await rm(artifacts, { recursive: true, force: true })
 }
@@ -40,7 +42,6 @@ for (const name of [
   'orca-plugin.json',
   'editor/bundle.js',
   'worker.mjs',
-  'server/dotnet-tools.json',
   'README.md',
   'LICENSE',
   'docs/peek-references.png',

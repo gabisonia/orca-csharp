@@ -140,6 +140,18 @@
       #message:empty {
         display: none;
       }
+      #toolchain {
+        color: var(--muted);
+        font-size: 11px;
+        padding: 0 12px;
+        margin: 0 0 4px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #toolchain.best-effort {
+        white-space: normal;
+      }
       #message {
         color: var(--muted);
         padding: 0 12px;
@@ -196,6 +208,7 @@
       </button>
       <button id="refresh" title="Refresh Solution Explorer" aria-label="Refresh Solution Explorer">↻</button>
     </header>
+    <p id="toolchain" role="status" hidden></p>
     <select id="solution" aria-label="Choose a solution" hidden></select>
     <p id="message" role="status"></p>
     <div id="tree" role="tree" aria-label="Solution Explorer"></div>

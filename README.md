@@ -1,33 +1,50 @@
 # C# for Orca
 
-A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. Roslyn supplies semantic highlighting, IntelliSense, import fixes, symbol rename, and navigation. Orca also provides panels for open-file diagnostics and VSTest.
+A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. Roslyn supplies semantic highlighting, IntelliSense, import fixes, symbol rename, and navigation. Orca also provides panels for open-file diagnostics and tests.
 
 ![Peek References showing the callers of a C# method, with Solution Explorer on the right](docs/peek-references.png)
 
 ## Install C# for Orca
 
-You need Orca Desktop 1.4.285 or later and the .NET 10 SDK. To install the published v0.18.1 release directly from GitHub, run this command.
+You need Orca Desktop 1.4.285 or later and the .NET 10 or .NET 11 SDK. To install the published v0.20.0 release directly from GitHub, run this command.
 
 ```sh
-orca plugin install gabisonia/orca-csharp@v0.18.1
+orca plugin install gabisonia/orca-csharp@v0.20.0
 ```
 
 Review the workspace permissions, then run the approval command Orca prints. Open **Solution Explorer** in the right sidebar to select your solution.
 
 You can also check the plugin’s status in the community directory. Once indexed, it appears under **Settings → Plugins** as **C#** by **gabisonia**. The direct install command works while indexing is pending. [Marketplace listing status](https://orca.dev/plugins/gabisonia/orca-csharp)
 
-The first time a solution or language feature needs a helper, the worker uses your SDK to compile the included Roslyn, Solution Explorer, and Hot Reload sources and restore their NuGet dependencies. This needs access to NuGet on a fresh machine. The resulting helpers are reused from your user cache for that plugin version. Managed debugging also requires NetCoreDbg as described below.
+The first time a solution or language feature needs a helper, the worker uses your SDK to compile the included Roslyn, Solution Explorer, and Hot Reload sources and restore their NuGet dependencies. This needs access to NuGet on a fresh machine. The resulting helpers are reused from your user cache until their sources or the SDK's major version change. Managed debugging also requires NetCoreDbg as described below.
+
+## Choose the .NET SDK
+
+Each .NET major version gets its own language server. The .NET 10 SDK uses csharp-ls 0.28.0 and the .NET 11 SDK uses csharp-ls 0.30.0, as listed in [`server/toolchains.json`](server/toolchains.json). The newest SDK in the selected .NET install decides which one the helpers use.
+
+For each solution or project, the worker picks the first `dotnet` that resolves an SDK in that folder. The nearest `global.json` at or above the folder decides, so one workspace can hold a .NET 10 solution and a .NET 11 solution. The worker checks these locations in order:
+
+1. The **.NET CLI path** setting of the C# plugin in Orca's Settings.
+2. Each folder on `PATH`.
+3. `DOTNET_ROOT`.
+4. The install location registered in `/etc/dotnet`.
+5. `/usr/local/share/dotnet` and `~/.dotnet`.
+6. Homebrew's `dotnet` and `dotnet@N` formulas.
+7. `/usr/share/dotnet` and `/usr/lib/dotnet`, or `Program Files\dotnet` on Windows.
+
+Homebrew and Microsoft's installer keep SDKs in separate folders, and a `dotnet` executable only sees the SDKs in its own folder. The worker tries each install until one resolves the SDK, so `brew install dotnet@10` next to `dotnet` works without settings. The **.NET CLI path** setting replaces the search with one `dotnet` for every folder. Solution Explorer shows the SDK version and the `dotnet` path for the selected solution under its header. Commands run from the solution or project folder, and builds, tests, and the debugger run on the same install.
+
+An SDK newer than every entry in `toolchains.json` still works. The plugin runs the newest known language server on the newer runtime and says so in Solution Explorer. Syntax added in that newer C# version can show false errors until the plugin is updated.
 
 ## Install from source
 
-You need Orca Desktop 1.4.285 or later with the `orca` CLI, Node.js 20 or later with npm, and the .NET 10 SDK to build and run the Roslyn host.
+You need Orca Desktop 1.4.285 or later with the `orca` CLI, Node.js 20 or later with npm, and the .NET 10 or .NET 11 SDK to build and run the Roslyn host.
 
 ```sh
 git clone https://github.com/gabisonia/orca-csharp.git
 cd orca-csharp
 npm ci
 npm run build
-npm run setup:server
 orca plugin install ./dist/csharp --json
 ```
 
@@ -53,7 +70,7 @@ Click the magnifier in the editor or Solution Explorer. Type a filename or part 
 
 ![Quick Open showing Greet declarations with their declaring types and paths](docs/quick-open.png)
 
-Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. If Roslyn underlines types from referenced projects in a fresh checkout, select the project or solution in Solution Explorer and choose **Restore**. The editor checks which sessions depend on the restored assets and rechecks their open buffers, including unsaved edits. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls in [the .NET tool manifest](server/dotnet-tools.json).
+Syntax highlighting, commenting, and editing also work for standalone `.cs` and `.csx` files. If Roslyn underlines types from referenced projects in a fresh checkout, select the project or solution in Solution Explorer and choose **Restore**. The editor checks which sessions depend on the restored assets and rechecks their open buffers, including unsaved edits. Go to Implementation resolves the selected C# symbol in the connected solution, including interface implementations and concrete overrides. Namespace names have no implementations. The plugin pins csharp-ls for each .NET major version in [`server/toolchains.json`](server/toolchains.json).
 
 ## Editor shortcuts
 
@@ -87,9 +104,9 @@ Use **Quick Fix** on an unresolved type to choose a namespace or on an unused im
 - **Problems** groups diagnostics for open C# buffers by file and severity. Select one to open its source range.
 - In **Solution Explorer**, select a project or solution row and choose **Restore** or **Build**. Under **More…**, choose **Clean** or **Rebuild** for either target, or **Watch** to rebuild a project when its saved files change. The output shows the target and command status. Build reads saved files. Click a compiler diagnostic to open its location, or choose **Cancel** while a command is running.
 - Choose **More… → Set startup project…** on an executable project, select a launch profile, and run it. The Run button in the Explorer toolbar reuses the saved selection for that workspace. **Stop** ends the process.
-- In **Test Explorer**, select a VSTest-compatible project and choose **Discover tests**. Choose **Discover workspace** to group tests by project and class. Repeat discovery after adding or renaming tests. Click a test to run it, choose **Debug** to stop on its breakpoints, or use **Run project tests**. The C# gutter also has Run actions beside test classes and Run/Debug beside test methods. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
+- In **Test Explorer**, select a test project and choose **Discover tests**. xUnit, NUnit and MSTest projects work on VSTest and on Microsoft.Testing.Platform. TUnit projects run only on Microsoft.Testing.Platform. Test Explorer runs a project with `IsTestingPlatformApplication` (xUnit v3, MSTest.Sdk, the NUnit runner, TUnit) through Microsoft.Testing.Platform's server mode. It runs other projects with `dotnet test` on VSTest. Choose **Discover workspace** to group tests by project and class. Repeat discovery after adding or renaming tests. Click a test to run it, choose **Debug** to stop on its breakpoints, or use **Run project tests**. The C# gutter also has Run actions beside test classes and Run/Debug beside test methods. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
 
-Choose **Run with coverage** in Test Explorer for a test project that references `coverlet.collector`. The report lists covered and executable lines by project and source file. Open a file to see ✓ and × in its gutter. **Hide line coverage** in the editor menu toggles the marks. A new coverage run replaces the previous report.
+Choose **Run with coverage** in Test Explorer for a test project that collects coverage. A VSTest project needs `coverlet.collector`. A Microsoft.Testing.Platform project needs `Microsoft.Testing.Extensions.CodeCoverage` (included in MSTest.Sdk, the MSTest package and TUnit) or `coverlet.MTP`. These collectors skip the test assembly itself, so the report covers the projects under test. The report lists covered and executable lines by project and source file. Open a file to see ✓ and × in its gutter. **Hide line coverage** in the editor menu toggles the marks. A new coverage run replaces the previous report.
 
 ## Managed debugging
 
@@ -111,7 +128,7 @@ Start a .NET 10 project with F5, edit and save a method in the startup project, 
 
 ## Development
 
-After installing the dependencies and restoring the language server, run the following from the repository root.
+After installing the dependencies, run the following from the repository root.
 
 ```sh
 npx playwright-core install chromium
@@ -127,7 +144,7 @@ For each new directory release, bump the version, commit the verified package, a
 
 To run the Hot Reload integration test, set `ORCA_NETCOREDBG` to the executable built by the setup script and run `ORCA_TEST_HOT_RELOAD=1 node --test tests/debugging.test.mjs` after building the plugin.
 
-The tests exercise the packaged editor and worker against a two-project .NET fixture. To capture both palettes at normal and narrow widths, run `CSHARP_CAPTURE=1 npm test` in a POSIX shell. Screenshots are saved in `.orca/shots/`.
+The tests exercise the packaged editor and worker against a two-project .NET fixture. The fixtures target the major version of the SDK under test. To test another SDK, put its folder first on `PATH` for both the build and the tests, for example `PATH=~/.dotnet10:$PATH npm run build` and then `PATH=~/.dotnet10:$PATH npm test`. To capture both palettes at normal and narrow widths, run `CSHARP_CAPTURE=1 npm test` in a POSIX shell. Screenshots are saved in `.orca/shots/`.
 
 ### Dot completion latency
 

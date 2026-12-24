@@ -6,6 +6,15 @@ import { quickOpen } from '../src/quick-open.js'
 const tree = document.querySelector('#tree')
 const picker = document.querySelector('#solution')
 const message = document.querySelector('#message')
+const toolchainLine = document.querySelector('#toolchain')
+function showToolchain(next) {
+  toolchainLine.hidden = !next?.dotnet
+  if (!next?.dotnet) return
+  const install = '.NET SDK ' + next.dotnet.sdkVersion + ' · ' + next.dotnet.path
+  toolchainLine.textContent = next.toolchain?.notice ? next.toolchain.notice + ' ' + install : install
+  toolchainLine.title = install
+  toolchainLine.classList.toggle('best-effort', !!next.toolchain?.bestEffort)
+}
 const workspaces = new Map()
 function iconFor(kind, expanded) {
   const ns = 'http://www.w3.org/2000/svg'
@@ -357,6 +366,7 @@ async function refresh(solution, workspaceId, force = false) {
     if (current !== generation) return
     if (model?.workspaceId !== next.workspaceId) document.querySelector('#task-output').hidden = true
     model = next
+    showToolchain(next)
     setActiveFile(next.activeFile)
     files = new Map()
     dependencies = new Map()
@@ -385,6 +395,7 @@ async function refresh(solution, workspaceId, force = false) {
   } catch (error) {
     if (current !== generation) return
     setActiveFile(null)
+    showToolchain(null)
     collapseButton.disabled = true
     tree.replaceChildren()
     picker.hidden = true
@@ -447,6 +458,9 @@ orca.plugin.on('dependenciesChanged', ({ workspaceId }) => {
   dependencies = new Map()
   render()
   loadVisible()
+})
+orca.plugin.on('toolchainChanged', ({ workspaceId }) => {
+  if (model?.workspaceId === workspaceId) refresh(undefined, undefined, true)
 })
 orca.plugin.on('activeFile', ({ workspaceId, file }) => {
   if (model?.workspaceId === workspaceId) setActiveFile(file)

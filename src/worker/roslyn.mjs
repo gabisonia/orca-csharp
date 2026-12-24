@@ -7,7 +7,7 @@ import {
   StreamMessageWriter,
   CancellationTokenSource,
 } from 'vscode-jsonrpc/node'
-import { dotnet, roslynHostArgs } from './workspace.mjs'
+import { roslynHost } from './workspace.mjs'
 
 export class Roslyn {
   constructor(options) {
@@ -24,21 +24,23 @@ export class Roslyn {
     this.ready.catch(() => {})
   }
   async start({ root, target, toolDir, log = () => {}, onExit = () => {}, refresh = () => {} }) {
-    const host = await roslynHostArgs(toolDir)
+    const folder = path.dirname(path.join(root, target))
+    const host = await roslynHost(folder, toolDir)
+    this.toolchain = host.toolchain
     if (this.closed) throw Error('Roslyn stopped.')
     const uri = pathToFileURL(root).href
     const folders = [{ uri, name: path.basename(root) }]
     const solution = /\.slnx?$/i.test(target) ? [path.join(root, target)] : []
-    const projectRoot = solution.length ? root : path.dirname(path.join(root, target))
     if (!solution.length)
-      folders[0] = { uri: pathToFileURL(projectRoot).href, name: path.basename(projectRoot) }
+      folders[0] = { uri: pathToFileURL(folder).href, name: path.basename(folder) }
     const child = spawn(
-      dotnet(),
-      [...host, ...solution],
+      host.dotnet.exe,
+      [...host.args, ...solution],
       {
-        cwd: toolDir,
+        cwd: folder,
         stdio: 'pipe',
         windowsHide: true,
+        env: host.dotnet.env(),
       },
     )
     this.child = child
@@ -68,6 +70,20 @@ export class Roslyn {
       'window/workDoneProgress/create',
     ])
       this.rpc.onRequest(method, () => null)
+    // csharp-ls 0.29+ restores unrestored projects while loading, then loads them again.
+    // Remember when such a load ended so its own asset writes don't restart this session.
+    let loadToken = null, restoring = false
+    this.rpc.onNotification('$/progress', ({ token, value }) => {
+      if (value?.kind === 'begin' && /^Loading /.test(value.title || '')) {
+        loadToken = token
+        restoring = false
+      } else if (token !== loadToken) return
+      else if (value?.kind === 'report' && /restoring/i.test(value.message || '')) restoring = true
+      else if (value?.kind === 'end') {
+        loadToken = null
+        if (restoring) this.selfRestoredAt = Date.now()
+      }
+    })
     this.rpc.onRequest('workspace/diagnostic/refresh', () => {
       refresh()
       return null
@@ -80,6 +96,7 @@ export class Roslyn {
         workspaceFolders: folders,
         capabilities: {
           general: { positionEncodings: ['utf-16'] },
+          window: { workDoneProgress: true },
           workspace: { configuration: true, workspaceFolders: true, workspaceEdit: { documentChanges: true } },
           textDocument: {
             documentSymbol: { hierarchicalDocumentSymbolSupport: true },

@@ -1,16 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, writeFile, rm, realpath, readFile } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, realpath, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { projectTasks } from '../src/worker/tasks.mjs'
+import { copyFixture } from './framework.mjs'
 
 test('restore, build, cancellation, test discovery and filtered TRX results in a folder workspace', { timeout: 180000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-tasks-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const target = 'Suite.csproj', workspaceId = 'tasks'
-  await cp(new URL('./vstest-fixture/', import.meta.url), root, { recursive: true })
+  await copyFixture(new URL('./vstest-fixture/', import.meta.url), root)
   const code = await readFile(path.join(root, 'Checks.cs'), 'utf8')
   await writeFile(path.join(root, 'Suite.slnx'), '<Solution><Project Path="Suite.csproj"/></Solution>')
   const handlers = new Map(), opened = []

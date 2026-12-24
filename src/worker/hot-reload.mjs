@@ -3,7 +3,7 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { dotnet, run } from './workspace.mjs'
+import { dotnetFor, rollForward, run } from './workspace.mjs'
 import { helperDirectory } from './helpers.mjs'
 
 export async function hotReloadSession(toolDir, project, signal) {
@@ -24,11 +24,12 @@ export async function hotReloadSession(toolDir, project, signal) {
   async function start(program) {
     // Ask MSBuild for the compiler invocation even on an up-to-date build. Skip the compiler
     // and project references so this query leaves the launched assembly in place.
-    const { stdout } = await run(dotnet(), ['msbuild', project, '-nologo', '-t:Compile', '-p:Configuration=Debug',
+    const dotnet = await dotnetFor(path.dirname(project))
+    const { stdout } = await run(dotnet.exe, ['msbuild', project, '-nologo', '-t:Compile', '-p:Configuration=Debug',
       '-p:BuildProjectReferences=false', '-p:SkipCompilerExecution=true', '-p:ProvideCommandLineArgs=true',
       '-p:NonExistentFile=' + path.join(directory, 'force-compile'), '-getItem:CscCommandLineArgs',
       '-getProperty:RoslynTargetsPath,TargetFrameworkIdentifier,TargetFrameworkVersion'],
-    { cwd: path.dirname(project), signal, maxBuffer: 64 * 1024 * 1024 })
+    { cwd: path.dirname(project), signal, maxBuffer: 64 * 1024 * 1024, env: dotnet.env() })
     const { Properties: properties, Items: items } = JSON.parse(stdout)
     if (properties.TargetFrameworkIdentifier !== '.NETCoreApp' || properties.TargetFrameworkVersion !== 'v10.0')
       throw Error('This adapter supports Hot Reload for .NET 10 startup projects.')
@@ -36,9 +37,9 @@ export async function hotReloadSession(toolDir, project, signal) {
     if (!args.length) throw Error('MSBuild did not supply the startup project’s compiler arguments.')
     await writeFile(path.join(directory, 'compiler.json'), JSON.stringify(args))
     const compilerDir = path.resolve(path.dirname(project), properties.RoslynTargetsPath, 'bincore')
-    const helpers = await helperDirectory(toolDir)
-    compiler = spawn(dotnet(), [path.join(helpers, 'hotreload/HotReload.dll'), directory, program, compilerDir],
-      { cwd: path.dirname(project), stdio: 'pipe', windowsHide: true, signal })
+    const { dir: helpers, toolchain } = await helperDirectory(toolDir, dotnet)
+    compiler = spawn(dotnet.exe, ['exec', ...rollForward(toolchain), path.join(helpers, 'hotreload/HotReload.dll'), directory, program, compilerDir],
+      { cwd: path.dirname(project), stdio: 'pipe', windowsHide: true, signal, env: dotnet.env() })
     compiler.on('error', error => { diagnostic = error.message })
     compiler.stdin.on('error', error => { diagnostic = error.message })
     compiler.stderr.setEncoding('utf8').on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-2000) })

@@ -39,7 +39,7 @@ function render() {
         const detail = document.createElement('pre')
         detail.textContent = row.detail
         parent.append(detail)
-        if (/ in [^\n]+:line \d+/.test(row.detail)) button(parent, 'Open failure location', () => request('openTestFailure', { workspaceId, project, name: row.name }))
+        if (row.located) button(parent, 'Open failure location', () => request('openTestFailure', { workspaceId, project, name: row.name }))
       }
     }
   }

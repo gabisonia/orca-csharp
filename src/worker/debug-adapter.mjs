@@ -4,12 +4,12 @@ import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node'
 
-export function debugAdapter(onEvent, onExit) {
+export function debugAdapter(onEvent, onExit, env = process.env) {
   const name = process.platform === 'win32' ? 'netcoredbg.exe' : 'netcoredbg'
   const local = path.join(os.homedir(), '.local', 'share', 'orca-csharp', 'netcoredbg', name)
   const hotReload = path.join(path.dirname(path.dirname(local)), 'netcoredbg-hotreload', name)
   const exe = process.env.ORCA_NETCOREDBG || [hotReload, local].find(file => existsSync(file)) || name
-  const child = spawn(exe, ['--interpreter=vscode'], { stdio: 'pipe', windowsHide: true })
+  const child = spawn(exe, ['--interpreter=vscode'], { stdio: 'pipe', windowsHide: true, env })
   const reader = new StreamMessageReader(child.stdout), writer = new StreamMessageWriter(child.stdin)
   const pending = new Map()
   let sequence = 0, ended = false, log = ''

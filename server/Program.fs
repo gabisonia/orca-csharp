@@ -10,7 +10,11 @@ open CSharpLanguageServer.Logging
 open CSharpLanguageServer.Lsp
 open CSharpLanguageServer.Lsp.Client
 open CSharpLanguageServer.Lsp.Workspace
+#if CSHARP_LS_030
+open JsonRpc
+#else
 open CSharpLanguageServer.Runtime.JsonRpc
+#endif
 open CSharpLanguageServer.Runtime.RequestScheduling
 open CSharpLanguageServer.Runtime.ServerStateLoop
 open CSharpLanguageServer.Types
@@ -56,7 +60,11 @@ let startServer args =
     let transport = startJsonRpcTransport input output None (fun rpc ->
         let client = new CSharpLspClient(sendJsonRpcNotification rpc, sendJsonRpcCall rpc)
         actor.Post(ServerStarted(client, fun () -> getJsonRpcStats rpc))
+#if CSHARP_LS_030
+        let calls, notifications = Server.configureRpcTransport config [] actor rpc
+#else
         let calls, notifications = Server.configureRpcTransport config actor rpc
+#endif
         calls
         |> Map.add "textDocument/implementation" (readOnly Implementation.handle actor)
         |> Map.add "orca/externalDefinition" (readOnly ExternalDefinition.handle actor)

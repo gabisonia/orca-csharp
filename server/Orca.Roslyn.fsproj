@@ -1,13 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>$(HelperFramework)</TargetFramework>
     <OutputType>Exe</OutputType>
     <UseAppHost>false</UseAppHost>
     <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
-    <CSharpLsDir>$(NuGetPackageRoot)/csharp-ls/$(CSharpLsVersion)/tools/net10.0/any</CSharpLsDir>
+    <CSharpLsDir>$(NuGetPackageRoot)/csharp-ls/$(CSharpLsVersion)/tools/$(CSharpLsFramework)/any</CSharpLsDir>
+    <DefineConstants Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(CSharpLsVersion)', '0.30.0'))">$(DefineConstants);CSHARP_LS_030</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <!-- The build supplies the version from dotnet-tools.json. At runtime the
+    <!-- The build supplies the version from toolchains.json. At runtime the
          host uses the same restored tool's deps.json and framework settings. -->
     <PackageDownload Include="csharp-ls" Version="[$(CSharpLsVersion)]" />
     <Reference Include="$(CSharpLsDir)/*.dll" Private="false" />
