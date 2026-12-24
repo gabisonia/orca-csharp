@@ -6,9 +6,10 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Roslyn } from '../dist/csharp/worker.mjs'
-import { candidates, dotnet, run } from '../src/worker/workspace.mjs'
+import { candidates } from '../src/worker/workspace.mjs'
 import { fileHint } from '../src/file-hint.mjs'
 import { searchFiles, workspaceIndex } from '../src/worker/search.mjs'
+import { dotnet, framework } from './framework.mjs'
 
 test('filename search narrows past the first page and preserves ranking when a query changes', () => {
   const paths = [
@@ -74,13 +75,13 @@ test('Roslyn pages the ranked workspace snapshot across edits and concurrent pic
   const root = path.join(temp, 'workspace')
   await mkdir(root)
   await writeFile(path.join(root, 'App.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
-    <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+    <PropertyGroup><TargetFramework>${framework}</TargetFramework></PropertyGroup>
     <ItemGroup><Compile Include="../Outside.cs" /></ItemGroup></Project>`)
   await writeFile(path.join(temp, 'Outside.cs'), 'class A { void Marker() {} }')
   const file = path.join(root, 'Entries.cs')
   await writeFile(file, Array.from({ length: 205 }, (_, i) =>
     'class Entry' + i + ' { void Marker() {} }').join('\n'))
-  await run(dotnet(), ['restore', 'App.csproj'], { cwd: root })
+  await dotnet(['restore', 'App.csproj'], { cwd: root })
   const server = new Roslyn({ root, target: 'App.csproj',
     toolDir: fileURLToPath(new URL('../dist/csharp/server/', import.meta.url)) })
   t.after(() => server.stop())

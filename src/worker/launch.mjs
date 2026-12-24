@@ -1,11 +1,11 @@
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { parse } from 'jsonc-parser'
-import { dotnet, resolveFile, run } from './workspace.mjs'
+import { resolveFile, runDotnet } from './workspace.mjs'
 
 export async function launchSettings(root, project) {
   const file = await resolveFile(root, project, /\.csproj$/i)
-  const { stdout } = await run(dotnet(), ['msbuild', file, '-nologo', '-getProperty:OutputType'])
+  const { stdout } = await runDotnet(path.dirname(file), ['msbuild', file, '-nologo', '-getProperty:OutputType'])
   if (!['exe', 'winexe'].includes(stdout.trim().toLowerCase())) throw Error('Select an executable C# project.')
   const relative = path.join(path.dirname(project), 'Properties', 'launchSettings.json')
   let text

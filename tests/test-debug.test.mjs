@@ -2,15 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
-import { cp, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { managedDebugging } from '../src/worker/debugging.mjs'
 import { projectTasks } from '../src/worker/tasks.mjs'
+import { copyFixture } from './framework.mjs'
 
 test('discover both suites and debug only the selected test host and method', { skip: !process.env.ORCA_NETCOREDBG, timeout: 90000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-debugtest-')))
   t.after(() => rm(root, { force: true, recursive: true }))
-  for (const dir of ['First', 'Second']) await cp(new URL('./vstest-fixture/', import.meta.url), path.join(root, dir), { recursive: true })
+  for (const dir of ['First', 'Second']) await copyFixture(new URL('./vstest-fixture/', import.meta.url), path.join(root, dir))
   const projects = ['First/Suite.csproj', 'Second/Suite.csproj'], project = projects[1]
   const file = path.join(root, 'Second/Checks.cs'), ws = { id: 'local', root }
   const line = (await readFile(file, 'utf8')).split('\n').findIndex(line => line.includes('void Works')) + 1

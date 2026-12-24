@@ -3449,7 +3449,7 @@ var require_main = __commonJS({
     var ril_1 = __importDefault(require_ril());
     ril_1.default.install();
     var path17 = __importStar(__require("path"));
-    var os5 = __importStar(__require("os"));
+    var os6 = __importStar(__require("os"));
     var fs = __importStar(__require("fs"));
     var crypto_1 = __require("crypto");
     var net_1 = __require("net");
@@ -3591,7 +3591,7 @@ var require_main = __commonJS({
       }
       let randomLength = 32;
       const fixedLength = "/lsp-.sock".length;
-      const tmpDir = fs.realpathSync(XDG_RUNTIME_DIR ?? os5.tmpdir());
+      const tmpDir = fs.realpathSync(XDG_RUNTIME_DIR ?? os6.tmpdir());
       const limit = safeIpcPathLengths.get(process.platform);
       if (limit !== void 0) {
         randomLength = Math.min(limit - tmpDir.length - fixedLength, randomLength);
@@ -5610,11 +5610,11 @@ var require_saxes = __commonJS({
 // src/worker/main.mjs
 import path16 from "node:path";
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFile as readFile7, realpath as realpath3, stat as stat3 } from "node:fs/promises";
+import { readFile as readFile7, realpath as realpath3, stat as stat4 } from "node:fs/promises";
 import { fileURLToPath as fileURLToPath2, pathToFileURL as pathToFileURL2 } from "node:url";
 
 // src/worker/workspace.mjs
-import { access, readdir, realpath, readFile as readFile2, stat } from "node:fs/promises";
+import { access, readdir as readdir2, realpath, readFile as readFile2, stat as stat2 } from "node:fs/promises";
 import path3 from "node:path";
 
 // node_modules/@noble/hashes/esm/utils.js
@@ -5959,33 +5959,228 @@ function fileHint(text) {
 
 // src/worker/dotnet.mjs
 import path from "node:path";
+import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 var run = promisify(execFile);
-function dotnet() {
-  const exe = process.platform === "win32" ? "dotnet.exe" : "dotnet";
-  const dirs = [
-    ...(process.env.PATH || "").split(path.delimiter),
-    process.env.DOTNET_ROOT,
-    "/opt/homebrew/bin",
-    "/usr/local/share/dotnet",
-    "/usr/share/dotnet",
-    process.env.ProgramFiles && path.join(process.env.ProgramFiles, "dotnet")
+var executable = process.platform === "win32" ? "dotnet.exe" : "dotnet";
+var configuredPath = "";
+var choices = /* @__PURE__ */ new Map();
+function versionKey(name) {
+  return (name.match(/\d+/g) || []).map(Number);
+}
+function newestFirst(a, b) {
+  const left = versionKey(a), right = versionKey(b);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (right[i] ?? -1) - (left[i] ?? -1);
+    if (difference) return difference;
+  }
+  return 0;
+}
+function homebrewInstalls(prefix, list) {
+  const opt = path.join(prefix, "opt");
+  let names = [];
+  try {
+    names = list(opt);
+  } catch {
+    return [];
+  }
+  const versioned = names.filter((name) => /^dotnet@\d/.test(name)).sort(newestFirst);
+  return [names.includes("dotnet") ? "dotnet" : null, ...versioned].filter(Boolean).map((name) => path.join(opt, name, "libexec", executable));
+}
+function registeredInstalls(read, arch) {
+  const files = ["/etc/dotnet/install_location_" + arch, "/etc/dotnet/install_location"];
+  return files.flatMap((file) => {
+    try {
+      const folder = read(file).split(/\r?\n/)[0].trim();
+      return folder ? [path.join(folder, executable)] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+function dotnetCandidates({
+  setting = configuredPath,
+  env = process.env,
+  platform = process.platform,
+  arch = process.arch,
+  home = os.homedir(),
+  exists = existsSync,
+  read = (file) => readFileSync(file, "utf8"),
+  list = readdirSync,
+  real = realpathSync
+} = {}) {
+  if (setting) return [setting];
+  const name = platform === "win32" ? "dotnet.exe" : "dotnet";
+  const delimiter = platform === "win32" ? ";" : ":";
+  const candidates2 = [
+    ...(env.PATH || "").split(delimiter).filter(Boolean).map((dir) => path.join(dir, name)),
+    env.DOTNET_ROOT && path.join(env.DOTNET_ROOT, name)
   ];
-  return dirs.filter(Boolean).map((dir) => path.join(dir, exe)).find((file) => path.isAbsolute(file) && existsSync(file)) || exe;
+  if (platform === "win32") {
+    candidates2.push(env.ProgramFiles && path.join(env.ProgramFiles, "dotnet", name));
+  } else {
+    candidates2.push(
+      ...registeredInstalls(read, arch),
+      "/usr/local/share/dotnet/" + name,
+      path.join(home, ".dotnet", name),
+      ...homebrewInstalls("/opt/homebrew", list),
+      ...homebrewInstalls("/usr/local", list),
+      "/usr/share/dotnet/" + name,
+      "/usr/lib/dotnet/" + name
+    );
+  }
+  const seen = /* @__PURE__ */ new Set();
+  return candidates2.filter((file) => {
+    if (!file || !path.isAbsolute(file) || !exists(file)) return false;
+    let key = file;
+    try {
+      key = real(file);
+    } catch {
+      return false;
+    }
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+function dotnetEnvironment(exe, base = process.env) {
+  let folder = path.dirname(exe);
+  try {
+    folder = path.dirname(realpathSync(exe));
+  } catch {
+  }
+  const env = { ...base, DOTNET_ROOT: folder, PATH: folder + path.delimiter + (base.PATH || "") };
+  for (const key of Object.keys(env)) if (/^DOTNET_ROOT_/i.test(key)) delete env[key];
+  return env;
+}
+function describe(exe, sdkVersion2) {
+  return {
+    exe,
+    sdkVersion: sdkVersion2,
+    sdkMajor: Number(sdkVersion2.split(".")[0]),
+    env: (extra = {}) => dotnetEnvironment(exe, { ...process.env, ...extra })
+  };
+}
+async function sdkVersion(exe, cwd) {
+  const { stdout } = await run(exe, ["--version"], {
+    cwd,
+    windowsHide: true,
+    env: dotnetEnvironment(exe, { ...process.env, DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_NOLOGO: "1" })
+  });
+  const version = stdout.trim().split(/\r?\n/).pop();
+  if (!/^\d+\.\d+\.\d+/.test(version)) throw Error(exe + " reported an unexpected SDK version: " + version);
+  return version;
+}
+async function choose(root) {
+  const candidates2 = dotnetCandidates();
+  if (!candidates2.length) {
+    throw Error(configuredPath ? "The .NET CLI path in C# settings does not exist: " + configuredPath : "Install the .NET 10 SDK or later. No dotnet executable was found on PATH or in the standard install folders.");
+  }
+  let first;
+  for (const exe of candidates2) {
+    try {
+      return describe(exe, await sdkVersion(exe, root));
+    } catch (error) {
+      first ??= (error.stderr || error.stdout || error.message).trim();
+    }
+  }
+  throw Error(first.slice(0, 4e3) + "\n\nChecked: " + candidates2.join(", "));
+}
+function sdkScope(dir) {
+  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+    if (existsSync(path.join(current, "global.json"))) return current;
+    if (path.dirname(current) === current) return null;
+  }
+}
+function dotnetFor(dir) {
+  const scope = sdkScope(dir);
+  const key = scope ?? "";
+  if (!choices.has(key)) {
+    choices.set(key, choose(scope ?? path.resolve(dir)).then((dotnet) => ({ ...dotnet, globalJson: scope && path.join(scope, "global.json") })).catch((error) => {
+      choices.delete(key);
+      throw error;
+    }));
+  }
+  return choices.get(key);
+}
+async function runDotnet(dir, args, options = {}) {
+  const dotnet = await dotnetFor(dir);
+  return run(dotnet.exe, args, { windowsHide: true, cwd: dir, ...options, env: dotnet.env(options.env) });
+}
+function forgetDotnet() {
+  choices.clear();
+}
+function configureDotnet(setting) {
+  const next = typeof setting === "string" ? setting.trim() : "";
+  if (next === configuredPath) return false;
+  configuredPath = next;
+  choices.clear();
+  return true;
 }
 
 // src/worker/helpers.mjs
+import { createHash } from "node:crypto";
 import { existsSync as existsSync2 } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
-import os from "node:os";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import os2 from "node:os";
 import path2 from "node:path";
-async function buildHelpers(source, output, artifacts) {
-  const manifest = JSON.parse(await readFile(path2.join(source, "dotnet-tools.json"), "utf8"));
-  const publish = (project, dest, properties = []) => run(dotnet(), [
+
+// src/worker/toolchain.mjs
+function selectToolchain(table, sdkVersion2) {
+  const sdkMajor = Number(/^(\d+)\./.exec(sdkVersion2 || "")?.[1]);
+  if (!Number.isSafeInteger(sdkMajor)) throw Error("Unrecognized .NET SDK version: " + sdkVersion2);
+  const known = Object.keys(table).map(Number).filter(Number.isSafeInteger).sort((a, b) => a - b);
+  if (!known.length) throw Error("The C# toolchain table is empty.");
+  if (sdkMajor < known[0]) throw Error("C# for Orca needs the .NET " + known[0] + " SDK or later. Found " + sdkVersion2 + ".");
+  const knownMajor = known.filter((major) => major <= sdkMajor).at(-1);
+  return {
+    sdkMajor,
+    sdkVersion: sdkVersion2,
+    knownMajor,
+    bestEffort: sdkMajor > knownMajor,
+    framework: "net" + sdkMajor + ".0",
+    csharpLs: table[knownMajor],
+    csharpLsFramework: "net" + knownMajor + ".0"
+  };
+}
+
+// src/worker/helpers.mjs
+var helperSources = /\.(?:fs|fsproj|cs|csproj)$|^toolchains\.json$/i;
+var unusedAfter = 30 * 24 * 60 * 60 * 1e3;
+var abandonedBuildAfter = 60 * 60 * 1e3;
+function summarizeBuildOutput(text) {
+  const errors = [...new Set(text.split(/\r?\n/).filter((line) => /(?:^|\s|:)error [A-Z]+\d+\s*:|: error /.test(line)).map((line) => line.trim()))];
+  return errors.length ? errors.slice(0, 20).join("\n") : text.trim().slice(-4e3);
+}
+async function sourceHash(source) {
+  const files = [];
+  async function visit2(dir) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (!["bin", "obj"].includes(entry.name)) await visit2(path2.join(dir, entry.name));
+      } else if (entry.isFile() && helperSources.test(entry.name)) files.push(path2.join(dir, entry.name));
+    }
+  }
+  await visit2(source);
+  const hash = createHash("sha256");
+  for (const file of files.sort()) {
+    hash.update(path2.relative(source, file).replaceAll("\\", "/") + "\0");
+    hash.update(await readFile(file));
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+}
+async function buildHelpers(source, output, artifacts, dotnet) {
+  const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
+  const toolchain = { ...selectToolchain(table, dotnet.sdkVersion), sourceHash: await sourceHash(source) };
+  const properties = ["-p:HelperFramework=" + toolchain.framework];
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(path2.join(artifacts, "global.json"), JSON.stringify({ sdk: { version: dotnet.sdkVersion, rollForward: "disable" } }));
+  const publish = (project, dest, extra = []) => run(dotnet.exe, [
     "publish",
-    project,
+    path2.join(source, project),
     "-c",
     "Release",
     "--artifacts-path",
@@ -5993,56 +6188,127 @@ async function buildHelpers(source, output, artifacts) {
     "-p:DebugType=None",
     "-o",
     dest,
-    ...properties
-  ], { cwd: source, windowsHide: true });
-  await publish(
-    "Orca.Roslyn.fsproj",
-    path2.join(artifacts, "roslyn-host"),
-    ["-p:CSharpLsVersion=" + manifest.tools["csharp-ls"].version]
-  );
-  await mkdir(output, { recursive: true });
-  await cp(path2.join(artifacts, "roslyn-host/Orca.Roslyn.dll"), path2.join(output, "Orca.Roslyn.dll"));
-  await publish("SolutionTree/SolutionTree.csproj", path2.join(output, "tree"));
-  await publish("HotReload/HotReload.csproj", path2.join(output, "hotreload"));
+    ...properties,
+    ...extra
+  ], { cwd: artifacts, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_NOLOGO: "1" }) });
+  try {
+    await publish(
+      "Orca.Roslyn.fsproj",
+      path2.join(artifacts, "roslyn-host"),
+      ["-p:CSharpLsVersion=" + toolchain.csharpLs, "-p:CSharpLsFramework=" + toolchain.csharpLsFramework]
+    );
+    await mkdir(output, { recursive: true });
+    await cp(path2.join(artifacts, "roslyn-host/Orca.Roslyn.dll"), path2.join(output, "Orca.Roslyn.dll"));
+    await publish("SolutionTree/SolutionTree.csproj", path2.join(output, "tree"));
+    await publish("HotReload/HotReload.csproj", path2.join(output, "hotreload"));
+  } catch (error) {
+    const log = (error.stdout || "") + "\n" + (error.stderr || "");
+    throw new Error("C# helper setup failed with .NET SDK " + toolchain.sdkVersion + " (" + dotnet.exe + "). Install the .NET 10 SDK or later and check NuGet access.\n" + summarizeBuildOutput(log.trim() ? log : error.message), { cause: error });
+  }
   await cp(path2.join(source, "SolutionTree/LICENSE.txt"), path2.join(output, "tree/SolutionPersistence-LICENSE.txt"));
-  await cp(path2.join(source, "dotnet-tools.json"), path2.join(output, "dotnet-tools.json"));
+  await writeFile(path2.join(output, "toolchain.json"), JSON.stringify(toolchain, null, 2) + "\n");
+  await writeFile(path2.join(output, "dotnet-tools.json"), JSON.stringify({
+    version: 1,
+    isRoot: true,
+    tools: { "csharp-ls": { version: toolchain.csharpLs, commands: ["csharp-ls"] } }
+  }, null, 2) + "\n");
+  return toolchain;
 }
-var pending = /* @__PURE__ */ new Map();
-async function prepare(source) {
-  if (existsSync2(path2.join(source, "Orca.Roslyn.dll"))) return source;
-  const manifest = JSON.parse(await readFile(path2.join(source, "../orca-plugin.json"), "utf8"));
-  const cache = process.platform === "win32" ? process.env.LOCALAPPDATA || os.homedir() : process.env.XDG_CACHE_HOME || path2.join(os.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache");
-  const parent = path2.join(cache, "orca-csharp", "helpers");
-  const dest = path2.join(parent, manifest.version);
-  if (existsSync2(path2.join(dest, "Orca.Roslyn.dll"))) return dest;
+async function readToolchain(helpers) {
+  return JSON.parse(await readFile(path2.join(helpers, "toolchain.json"), "utf8"));
+}
+function cacheRoot() {
+  const base = process.platform === "win32" ? process.env.LOCALAPPDATA || os2.homedir() : process.env.XDG_CACHE_HOME || path2.join(os2.homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache");
+  return path2.join(base, "orca-csharp", "helpers");
+}
+async function markUsed(dir) {
+  const now = /* @__PURE__ */ new Date();
+  const marker = path2.join(dir, "last-used");
+  try {
+    await utimes(marker, now, now);
+  } catch {
+    await writeFile(marker, "");
+  }
+}
+async function pruneHelpers(parent, keep, now = Date.now()) {
+  for (const entry of await readdir(parent, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() || entry.name === keep) continue;
+    const dir = path2.join(parent, entry.name);
+    const building = entry.name.startsWith(".build-");
+    const info = await stat(building ? dir : path2.join(dir, "last-used")).catch(() => stat(dir)).catch(() => null);
+    if (info && now - info.mtimeMs > (building ? abandonedBuildAfter : unusedAfter))
+      await rm(dir, { recursive: true, force: true }).catch(() => {
+      });
+  }
+}
+async function prebuilt(source, dotnet) {
+  const toolchain = await readToolchain(source);
+  if (toolchain.sdkMajor !== dotnet.sdkMajor)
+    throw Error("These C# helpers were built for .NET " + toolchain.sdkMajor + ", but " + dotnet.exe + " uses .NET SDK " + dotnet.sdkVersion + " here. Rebuild C# for Orca with npm run build for .NET " + dotnet.sdkMajor + ".");
+  return { dir: source, toolchain };
+}
+async function prepare(source, dotnet, parent) {
+  if (existsSync2(path2.join(source, "Orca.Roslyn.dll"))) return prebuilt(source, dotnet);
+  const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
+  const toolchain = selectToolchain(table, dotnet.sdkVersion);
+  const name = (await sourceHash(source)).slice(0, 12) + "-net" + toolchain.sdkMajor;
+  const dest = path2.join(parent, name);
+  if (existsSync2(path2.join(dest, "Orca.Roslyn.dll"))) {
+    await markUsed(dest);
+    return { dir: dest, toolchain: await readToolchain(dest) };
+  }
   await mkdir(parent, { recursive: true });
   const stage = await mkdtemp(path2.join(parent, ".build-"));
   try {
     const output = path2.join(stage, "server");
-    await buildHelpers(source, output, path2.join(stage, "artifacts"));
+    await buildHelpers(source, output, path2.join(stage, "artifacts"), dotnet);
+    await writeFile(path2.join(output, "last-used"), "");
     try {
       await rename(output, dest);
     } catch (error) {
       if (!existsSync2(path2.join(dest, "Orca.Roslyn.dll"))) throw error;
     }
-    return dest;
-  } catch (error) {
-    throw new Error("C# helper setup failed. Install the .NET 10 SDK and check NuGet access.\n" + (error.stderr?.trim() || error.stdout?.trim() || error.message), { cause: error });
+    await pruneHelpers(parent, name);
+    return { dir: dest, toolchain: await readToolchain(dest) };
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
 }
-function helperDirectory(source) {
-  if (!pending.has(source)) {
-    pending.set(source, prepare(source).catch((error) => {
-      pending.delete(source);
+var pending = /* @__PURE__ */ new Map();
+var expected = /* @__PURE__ */ new Map();
+function expectedToolchain(source, dotnet) {
+  const key = JSON.stringify([source, dotnet.exe, dotnet.sdkMajor]);
+  if (!expected.has(key)) {
+    expected.set(key, (async () => {
+      if (existsSync2(path2.join(source, "Orca.Roslyn.dll"))) return readToolchain(source);
+      const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
+      return selectToolchain(table, dotnet.sdkVersion);
+    })().catch((error) => {
+      expected.delete(key);
       throw error;
     }));
   }
-  return pending.get(source);
+  return expected.get(key);
+}
+function forgetHelpers() {
+  pending.clear();
+  expected.clear();
+}
+function helperDirectory(source, dotnet, parent = cacheRoot()) {
+  const key = JSON.stringify([source, dotnet.exe, dotnet.sdkMajor, parent]);
+  if (!pending.has(key)) {
+    pending.set(key, prepare(source, dotnet, parent).catch((error) => {
+      pending.delete(key);
+      throw error;
+    }));
+  }
+  return pending.get(key);
 }
 
 // src/worker/workspace.mjs
+function targetFolder(root, target) {
+  return path3.dirname(path3.resolve(root, target));
+}
 var ignored = /* @__PURE__ */ new Set([".git", ".vs", ".idea", ".orca", "bin", "obj", "node_modules", "packages"]);
 function inside(root, file) {
   const rel = path3.relative(root, file);
@@ -6052,13 +6318,13 @@ async function resolveFile(root, relative, extension) {
   if (typeof relative !== "string" || path3.isAbsolute(relative) || !extension.test(relative))
     throw Error("Choose a workspace file.");
   const file = await realpath(path3.resolve(root, relative));
-  if (!inside(root, file) || !(await stat(file)).isFile()) throw Error("Choose a file inside this workspace.");
+  if (!inside(root, file) || !(await stat2(file)).isFile()) throw Error("Choose a file inside this workspace.");
   return file;
 }
 async function indexWorkspace(root, includeSources = true) {
   const paths = [], files = [], projects = [], solutions = [];
   async function visit2(dir) {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
+    for (const entry of await readdir2(dir, { withFileTypes: true })) {
       const file = path3.join(dir, entry.name);
       if (entry.isDirectory() && !ignored.has(entry.name)) await visit2(file);
       else if (entry.isFile()) {
@@ -6080,7 +6346,7 @@ async function candidates(root, index, input, suggested = []) {
   async function check(rel) {
     index.sizes ??= /* @__PURE__ */ new Map();
     if (!index.sizes.has(rel))
-      index.sizes.set(rel, stat(path3.join(root, rel)).then((info) => info.size, () => null));
+      index.sizes.set(rel, stat2(path3.join(root, rel)).then((info) => info.size, () => null));
     const size = await index.sizes.get(rel);
     if (size >= input.bytes && size <= input.bytes + input.lines + 3) {
       const file = await resolveFile(root, rel, /\.csx?$/i).catch(() => null);
@@ -6103,11 +6369,13 @@ async function candidates(root, index, input, suggested = []) {
 }
 async function solutionLayouts(root, index, solutions, serverDir) {
   if (!solutions.length) return [];
-  const helpers = await helperDirectory(serverDir);
-  const reader = run(dotnet(), [path3.join(helpers, "tree/SolutionTree.dll")], {
+  const dotnet = await dotnetFor(root);
+  const { dir: helpers, toolchain } = await helperDirectory(serverDir, dotnet);
+  const reader = run(dotnet.exe, ["exec", ...rollForward(toolchain), path3.join(helpers, "tree/SolutionTree.dll")], {
     cwd: root,
     maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true
+    windowsHide: true,
+    env: dotnet.env()
   });
   reader.child.stdin.on("error", () => {
   });
@@ -6128,7 +6396,7 @@ async function evaluateFrameworks(root, project, items, properties) {
   async function evaluate(framework) {
     const args = ["msbuild", file, "-nologo", "-getItem:" + items, "-getProperty:TargetFrameworks," + properties];
     if (framework) args.push("-property:TargetFramework=" + framework);
-    const { stdout } = await run(dotnet(), args, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
+    const { stdout } = await runDotnet(path3.dirname(file), args, { maxBuffer: 64 * 1024 * 1024 });
     return JSON.parse(stdout);
   }
   const initial = await evaluate();
@@ -6197,36 +6465,45 @@ async function compileItems(root, project) {
   for (const evaluation of evaluations) await collect(evaluation);
   return [...items.values()].sort((a, b) => a.display.localeCompare(b.display));
 }
-async function roslynHostArgs(toolDir2, signal) {
-  const helpers = await helperDirectory(toolDir2);
-  const manifest = JSON.parse(await readFile2(path3.join(toolDir2, "dotnet-tools.json"), "utf8"));
+function rollForward(toolchain) {
+  return toolchain.bestEffort ? ["--roll-forward", "Major"] : [];
+}
+async function roslynHost(dir, toolDir2, signal) {
+  const dotnet = await dotnetFor(dir);
+  const { dir: helpers, toolchain } = await helperDirectory(toolDir2, dotnet);
   const { stdout } = await run(
-    dotnet(),
+    dotnet.exe,
     ["nuget", "locals", "global-packages", "--list", "--force-english-output"],
-    { cwd: toolDir2, signal }
+    { cwd: helpers, signal, env: dotnet.env() }
   );
   const cache = stdout.match(/^global-packages:\s*(.+)$/m)?.[1].trim();
   if (!cache) throw Error("Could not locate the .NET global packages folder.");
   const runtime = path3.join(
     cache,
     "csharp-ls",
-    manifest.tools["csharp-ls"].version,
+    toolchain.csharpLs,
     "tools",
-    "net10.0",
+    toolchain.csharpLsFramework,
     "any",
     "CSharpLanguageServer"
   );
   await access(runtime + ".deps.json").catch(() => {
     throw Error("Run dotnet tool restore to install csharp-ls.");
   });
-  return [
-    "exec",
-    "--depsfile",
-    runtime + ".deps.json",
-    "--runtimeconfig",
-    runtime + ".runtimeconfig.json",
-    path3.join(helpers, "Orca.Roslyn.dll")
-  ];
+  return {
+    dotnet,
+    helpers,
+    toolchain,
+    args: [
+      "exec",
+      ...rollForward(toolchain),
+      "--depsfile",
+      runtime + ".deps.json",
+      "--runtimeconfig",
+      runtime + ".runtimeconfig.json",
+      path3.join(helpers, "Orca.Roslyn.dll")
+    ]
+  };
 }
 async function findProjectTarget(root, index, relative, { toolDir: toolDir2, project, target, signal }) {
   const proximity = (project2) => {
@@ -6243,11 +6520,11 @@ async function findProjectTarget(root, index, relative, { toolDir: toolDir2, pro
   );
 }
 function restoreInputs(root, target, toolDir2) {
-  return projectQuery(root, toolDir2, "--restore-inputs", target);
+  return projectQuery(targetFolder(root, target), toolDir2, "--restore-inputs", path3.resolve(root, target));
 }
-async function projectQuery(root, toolDir2, command, input, signal) {
-  const host = await roslynHostArgs(toolDir2, signal);
-  const lookup = run(dotnet(), [...host, command], { cwd: root, signal, windowsHide: true });
+async function projectQuery(dir, toolDir2, command, input, signal) {
+  const host = await roslynHost(dir, toolDir2, signal);
+  const lookup = run(host.dotnet.exe, [...host.args, command], { cwd: dir, signal, windowsHide: true, env: host.dotnet.env() });
   lookup.child.stdin.on("error", () => {
   });
   lookup.child.stdin.end(JSON.stringify(input));
@@ -6258,8 +6535,27 @@ async function projectQuery(root, toolDir2, command, input, signal) {
 // src/worker/search.mjs
 import path4 from "node:path";
 import { lstatSync, watch } from "node:fs";
-function workspaceIndex(root, onRestore) {
+function watchSdkSelection(root, onChange) {
+  const watchers = [];
+  for (let dir = path4.dirname(root); ; dir = path4.dirname(dir)) {
+    try {
+      const watcher = watch(dir, { persistent: false }, (_, name) => {
+        if (name === "global.json") onChange();
+      });
+      watcher.on("error", () => watcher.close());
+      watchers.push(watcher);
+    } catch {
+    }
+    if (path4.dirname(dir) === dir) break;
+  }
+  return () => {
+    for (const watcher of watchers) watcher.close();
+  };
+}
+function workspaceIndex(root, onRestore, onSdkChange) {
   let index, knownSources, restoreTimer, activeRestores = 0;
+  const stopSdkWatch = onSdkChange ? watchSdkSelection(root, onSdkChange) : () => {
+  };
   const sizes = /* @__PURE__ */ new Map();
   const assets = /* @__PURE__ */ new Set(), targets = /* @__PURE__ */ new Set();
   function scheduleRestore() {
@@ -6319,6 +6615,7 @@ function workspaceIndex(root, onRestore) {
     close() {
       clearTimeout(restoreTimer);
       watcher?.close();
+      stopSdkWatch();
     }
   };
   let watcher;
@@ -6330,6 +6627,7 @@ function workspaceIndex(root, onRestore) {
         return;
       }
       if (name && /\.nuget\.g\.(props|targets)$/i.test(name)) return;
+      if (name && path4.basename(name) === "global.json") onSdkChange?.();
       if (name && /(?:^|[/\\])(?:\.git|\.orca|bin|obj|node_modules|packages)(?:[/\\]|$)/.test(name)) return;
       const source = name && /\.csx?$/i.test(name);
       if (source && knownSources?.has(path4.normalize(name))) {
@@ -6401,15 +6699,15 @@ function searchFiles(index, input) {
 
 // src/worker/authoring.mjs
 import path5 from "node:path";
-import { mkdir as mkdir2, mkdtemp as mkdtemp2, readdir as readdir2, realpath as realpath2, rename as rename2, rm as rm2, rmdir, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, mkdtemp as mkdtemp2, readdir as readdir3, realpath as realpath2, rename as rename2, rm as rm2, rmdir, writeFile as writeFile2 } from "node:fs/promises";
 var fileTypes = /* @__PURE__ */ new Map([["Class", "class"], ["Interface", "interface"], ["Record", "record"]]);
 var keywords = new Set("abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while".split(" "));
-var environment = { ...process.env, DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_NOLOGO: "1" };
-async function projectTemplates(root) {
-  const { stdout } = await run(
-    dotnet(),
+var environment = { DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_NOLOGO: "1" };
+async function projectTemplates(directory) {
+  const { stdout } = await runDotnet(
+    directory,
     ["new", "list", "--type", "project", "--language", "C#", "--columns", "type"],
-    { cwd: root, env: environment }
+    { env: environment }
   );
   return stdout.split(/\r?\n/).flatMap((line) => {
     const match = line.trimEnd().match(/^(.+?)\s{2,}(\S+)\s+project$/);
@@ -6436,11 +6734,11 @@ function projectAuthoring({ register, workspace, explorers, indexFor, openFile }
     return { ws, file, layout, directory: path5.dirname(file) };
   }
   register("authoringOptions", async (input) => {
-    const { ws, layout } = await context(input);
+    const { ws, layout, directory } = await context(input);
     if (input.project) return { fileTypes: [...fileTypes.keys()] };
     const index = await indexFor(ws).read();
     return {
-      templates: await projectTemplates(ws.root),
+      templates: await projectTemplates(directory),
       existing: index.projects.filter((project) => !layout.projects.some((entry) => entry.path === project))
     };
   });
@@ -6454,7 +6752,7 @@ function projectAuthoring({ register, workspace, explorers, indexFor, openFile }
         const keyword = fileTypes.get(template);
         if (!keyword || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw Error("Enter a C# identifier for the new file.");
         const relative = path5.relative(ws.root, path5.join(directory, name + ".cs"));
-        await writeFile(path5.join(ws.root, relative), "public " + keyword + " " + (keywords.has(name) ? "@" : "") + name + "\n{\n}\n", { flag: "wx" });
+        await writeFile2(path5.join(ws.root, relative), "public " + keyword + " " + (keywords.has(name) ? "@" : "") + name + "\n{\n}\n", { flag: "wx" });
         indexFor(ws).invalidate(true);
         const items = await compileItems(ws.root, project);
         if (!items.some((item) => item.path === relative)) throw Error("Created " + relative + ". Its project excludes it from compilation.");
@@ -6466,18 +6764,18 @@ function projectAuthoring({ register, workspace, explorers, indexFor, openFile }
         addition = await resolveFile(ws.root, existing, /\.csproj$/i);
         if (layout.projects.some((entry) => entry.path === existing)) throw Error("The project already belongs to this solution.");
       } else {
-        if (!/^[\w][\w.-]*$/.test(name) || !(await projectTemplates(ws.root)).some((t) => t.value === template))
+        if (!/^[\w][\w.-]*$/.test(name) || !(await projectTemplates(directory)).some((t) => t.value === template))
           throw Error("Choose an installed project template and enter a project name.");
         const staging = await mkdtemp2(path5.join(directory, ".orca-new-"));
         try {
-          const { stdout } = await run(dotnet(), ["new", template, "--help"], { cwd: directory, env: environment });
+          const { stdout } = await runDotnet(directory, ["new", template, "--help"], { env: environment });
           const options = stdout.includes("--no-restore") ? ["--no-restore"] : [];
-          await run(
-            dotnet(),
+          await runDotnet(
+            directory,
             ["new", template, "--language", "C#", "--name", name, "--output", staging, "--no-update-check", ...options],
-            { cwd: directory, env: environment }
+            { env: environment }
           );
-          const projects = (await readdir2(staging)).filter((f) => /\.csproj$/i.test(f));
+          const projects = (await readdir3(staging)).filter((f) => /\.csproj$/i.test(f));
           if (projects.length !== 1) throw Error("Choose a template that creates one C# project.");
           const destination = path5.join(directory, name);
           await mkdir2(destination);
@@ -6493,7 +6791,7 @@ function projectAuthoring({ register, workspace, explorers, indexFor, openFile }
           await rm2(staging, { recursive: true, force: true });
         }
       }
-      await run(dotnet(), [
+      await runDotnet(directory, [
         "sln",
         file,
         "add",
@@ -6501,7 +6799,7 @@ function projectAuthoring({ register, workspace, explorers, indexFor, openFile }
         "--include-references",
         "false",
         ...folder ? ["--solution-folder", folder.replace(/^\/+|\/+$/g, "")] : ["--in-root"]
-      ], { cwd: ws.root, env: environment });
+      ], { env: environment });
       indexFor(ws).invalidate(true);
       return { project: path5.relative(ws.root, addition) };
     } finally {
@@ -6523,11 +6821,11 @@ function packageManagement({ register, workspace, explorers, indexFor }) {
     return { ws, file, cwd: path6.dirname(file) };
   }
   register("packageSearch", async (input, _id, signal) => {
-    const { cwd } = await projectContext(input);
+    const { ws, cwd } = await projectContext(input);
     const query = input.query?.trim();
     if (!query || query.startsWith("-")) throw Error("Enter a package name.");
     const args = ["package", "search", query, "--format", "json", ...input.exact ? ["--exact-match"] : ["--take", "40"]];
-    const { stdout } = await run(dotnet(), args, { cwd, signal, maxBuffer: 8 * 1024 * 1024 });
+    const { stdout } = await runDotnet(cwd, args, { signal, maxBuffer: 8 * 1024 * 1024 });
     const data = JSON.parse(stdout);
     const results = /* @__PURE__ */ new Map();
     for (const source of data.searchResult || []) for (const pkg of source.packages || []) {
@@ -6553,8 +6851,8 @@ function packageManagement({ register, workspace, explorers, indexFor }) {
     let completed = false;
     try {
       const args = ["package", action, id, "--project", file, ...action === "add" ? ["--version", version] : []];
-      await run(dotnet(), args, { cwd });
-      if (action === "remove") await run(dotnet(), ["restore", file], { cwd });
+      await runDotnet(cwd, args);
+      if (action === "remove") await runDotnet(cwd, ["restore", file]);
       completed = true;
       return { message: action === "remove" ? "Removed " + id : "Restored " + id + " " + version };
     } catch (error) {
@@ -6571,12 +6869,12 @@ import path10 from "node:path";
 
 // src/worker/hot-reload.mjs
 import path7 from "node:path";
-import os2 from "node:os";
+import os3 from "node:os";
 import { spawn } from "node:child_process";
-import { mkdtemp as mkdtemp3, rm as rm3, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdtemp as mkdtemp3, rm as rm3, writeFile as writeFile3 } from "node:fs/promises";
 import { createInterface } from "node:readline";
 async function hotReloadSession(toolDir2, project, signal) {
-  const directory = await mkdtemp3(path7.join(os2.tmpdir(), "orca-hot-reload-"));
+  const directory = await mkdtemp3(path7.join(os3.tmpdir(), "orca-hot-reload-"));
   let compiler, replies, diagnostic = "";
   const dispose = () => {
     compiler?.kill();
@@ -6593,8 +6891,9 @@ async function hotReloadSession(toolDir2, project, signal) {
     }
   }
   async function start(program) {
+    const dotnet = await dotnetFor(path7.dirname(project));
     const { stdout } = await run(
-      dotnet(),
+      dotnet.exe,
       [
         "msbuild",
         project,
@@ -6608,20 +6907,20 @@ async function hotReloadSession(toolDir2, project, signal) {
         "-getItem:CscCommandLineArgs",
         "-getProperty:RoslynTargetsPath,TargetFrameworkIdentifier,TargetFrameworkVersion"
       ],
-      { cwd: path7.dirname(project), signal, maxBuffer: 64 * 1024 * 1024 }
+      { cwd: path7.dirname(project), signal, maxBuffer: 64 * 1024 * 1024, env: dotnet.env() }
     );
     const { Properties: properties, Items: items } = JSON.parse(stdout);
     if (properties.TargetFrameworkIdentifier !== ".NETCoreApp" || properties.TargetFrameworkVersion !== "v10.0")
       throw Error("This adapter supports Hot Reload for .NET 10 startup projects.");
     const args = items.CscCommandLineArgs.map((item) => item.Identity);
     if (!args.length) throw Error("MSBuild did not supply the startup project\u2019s compiler arguments.");
-    await writeFile2(path7.join(directory, "compiler.json"), JSON.stringify(args));
+    await writeFile3(path7.join(directory, "compiler.json"), JSON.stringify(args));
     const compilerDir = path7.resolve(path7.dirname(project), properties.RoslynTargetsPath, "bincore");
-    const helpers = await helperDirectory(toolDir2);
+    const { dir: helpers, toolchain } = await helperDirectory(toolDir2, dotnet);
     compiler = spawn(
-      dotnet(),
-      [path7.join(helpers, "hotreload/HotReload.dll"), directory, program, compilerDir],
-      { cwd: path7.dirname(project), stdio: "pipe", windowsHide: true, signal }
+      dotnet.exe,
+      ["exec", ...rollForward(toolchain), path7.join(helpers, "hotreload/HotReload.dll"), directory, program, compilerDir],
+      { cwd: path7.dirname(project), stdio: "pipe", windowsHide: true, signal, env: dotnet.env() }
     );
     compiler.on("error", (error) => {
       diagnostic = error.message;
@@ -6653,15 +6952,15 @@ async function hotReloadSession(toolDir2, project, signal) {
 // src/worker/debug-adapter.mjs
 var import_node = __toESM(require_main(), 1);
 import path8 from "node:path";
-import os3 from "node:os";
+import os4 from "node:os";
 import { existsSync as existsSync3 } from "node:fs";
 import { spawn as spawn2 } from "node:child_process";
-function debugAdapter(onEvent, onExit) {
+function debugAdapter(onEvent, onExit, env = process.env) {
   const name = process.platform === "win32" ? "netcoredbg.exe" : "netcoredbg";
-  const local = path8.join(os3.homedir(), ".local", "share", "orca-csharp", "netcoredbg", name);
+  const local = path8.join(os4.homedir(), ".local", "share", "orca-csharp", "netcoredbg", name);
   const hotReload = path8.join(path8.dirname(path8.dirname(local)), "netcoredbg-hotreload", name);
   const exe = process.env.ORCA_NETCOREDBG || [hotReload, local].find((file) => existsSync3(file)) || name;
-  const child = spawn2(exe, ["--interpreter=vscode"], { stdio: "pipe", windowsHide: true });
+  const child = spawn2(exe, ["--interpreter=vscode"], { stdio: "pipe", windowsHide: true, env });
   const reader = new import_node.StreamMessageReader(child.stdout), writer = new import_node.StreamMessageWriter(child.stdin);
   const pending2 = /* @__PURE__ */ new Map();
   let sequence = 0, ended = false, log = "";
@@ -7587,7 +7886,7 @@ var ParseErrorCode;
 // src/worker/launch.mjs
 async function launchSettings(root, project) {
   const file = await resolveFile(root, project, /\.csproj$/i);
-  const { stdout } = await run(dotnet(), ["msbuild", file, "-nologo", "-getProperty:OutputType"]);
+  const { stdout } = await runDotnet(path9.dirname(file), ["msbuild", file, "-nologo", "-getProperty:OutputType"]);
   if (!["exe", "winexe"].includes(stdout.trim().toLowerCase())) throw Error("Select an executable C# project.");
   const relative = path9.join(path9.dirname(project), "Properties", "launchSettings.json");
   let text;
@@ -7712,7 +8011,7 @@ function managedDebugging({ register, workspace, tabs, binding, indexFor, openFi
       publish(s.ws);
     }
   }
-  async function initialize(s) {
+  async function initialize(s, dotnet) {
     const ws = s.ws;
     s.adapter = createAdapter(
       (name, body) => event(s, name, body).catch((error) => {
@@ -7724,7 +8023,8 @@ function managedDebugging({ register, workspace, tabs, binding, indexFor, openFi
         releaseHotReload(s);
         s.message ||= message;
         publish(ws);
-      }
+      },
+      dotnet.env()
     );
     return s.adapter.request("initialize", { adapterID: "coreclr", pathFormat: "path", linesStartAt1: true, columnsStartAt1: true, supportsVariableType: true });
   }
@@ -7742,13 +8042,14 @@ function managedDebugging({ register, workspace, tabs, binding, indexFor, openFi
       const profiles = await launchSettings(ws.root, project);
       if (profile && !Object.hasOwn(profiles, profile)) throw Error("The saved launch profile changed. Select it again.");
       const settings = profiles[profile] || {};
-      const cwd = path10.dirname(file), options = { cwd, signal: s.controller.signal };
-      await run(dotnet(), ["build", file, "-c", "Debug", "--nologo"], options);
-      const { stdout } = await run(dotnet(), ["msbuild", file, "-nologo", "-p:Configuration=Debug", "-getProperty:TargetPath"], options);
+      const cwd = path10.dirname(file);
+      const dotnet = await dotnetFor(cwd), options = { cwd, signal: s.controller.signal, env: dotnet.env() };
+      await run(dotnet.exe, ["build", file, "-c", "Debug", "--nologo"], options);
+      const { stdout } = await run(dotnet.exe, ["msbuild", file, "-nologo", "-p:Configuration=Debug", "-getProperty:TargetPath"], options);
       const program = await resolveFile(ws.root, path10.relative(ws.root, stdout.trim()), /\.dll$/i);
       const args = (settings.commandLineArgs || "").match(/(?:[^\s"]+|"(?:\\"|[^"])*")+/g) || [];
       const env = { ...settings.applicationUrl ? { ASPNETCORE_URLS: settings.applicationUrl } : {}, ...settings.environmentVariables };
-      const capabilities = await initialize(s);
+      const capabilities = await initialize(s, dotnet);
       if (capabilities.supportsOrcaHotReload && toolDir2) {
         try {
           s.hotReload = await hotReloadSession(toolDir2, file, options.signal);
@@ -7832,7 +8133,7 @@ function managedDebugging({ register, workspace, tabs, binding, indexFor, openFi
       const s = { ws, project, phase: "starting", frames: [], variables: [], output: "", controller: new AbortController() };
       sessions.set(ws.id, s);
       try {
-        await initialize(s);
+        await initialize(s, await dotnetFor(path10.dirname(path10.resolve(ws.root, project))));
         await s.adapter.request("attach", { processId: pid });
         for (const file of marks(ws).keys()) await setBreaks(s, file);
         s.phase = "running";
@@ -7866,17 +8167,17 @@ function managedDebugging({ register, workspace, tabs, binding, indexFor, openFi
 
 // src/worker/tasks.mjs
 import path13 from "node:path";
-import os4 from "node:os";
+import os5 from "node:os";
 import { mkdtempSync } from "node:fs";
 import { rm as rm4 } from "node:fs/promises";
 
 // src/worker/coverage.mjs
 var import_saxes = __toESM(require_saxes(), 1);
 import path11 from "node:path";
-import { readFile as readFile4, readdir as readdir3 } from "node:fs/promises";
+import { readFile as readFile4, readdir as readdir4 } from "node:fs/promises";
 async function reports(directory) {
   const files = [];
-  for (const entry of await readdir3(directory, { withFileTypes: true })) {
+  for (const entry of await readdir4(directory, { withFileTypes: true })) {
     const file = path11.join(directory, entry.name);
     if (entry.isDirectory()) files.push(...await reports(file));
     else if (entry.isFile() && entry.name.endsWith(".cobertura.xml")) files.push(file);
@@ -7947,10 +8248,10 @@ async function readCoverage(directory, root, target, projects) {
 // src/worker/test-results.mjs
 var import_saxes2 = __toESM(require_saxes(), 1);
 import path12 from "node:path";
-import { readdir as readdir4, readFile as readFile5 } from "node:fs/promises";
+import { readdir as readdir5, readFile as readFile5 } from "node:fs/promises";
 async function testResults(directory) {
   const rows = [];
-  for (const name of await readdir4(directory)) {
+  for (const name of await readdir5(directory)) {
     let append = function(text) {
       if (row && field) row.detail = (row.detail + text).slice(0, 4e3);
     };
@@ -8042,7 +8343,7 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
     for (let i = 0; i < projects.length; i += 4) {
       await Promise.all(projects.slice(i, i + 4).map(async (project) => {
         const file = await resolveFile(ws.root, project, /\.csproj$/i);
-        const { stdout } = await run(dotnet(), ["msbuild", file, "-nologo", "-getProperty:IsTestProject", "-getItem:PackageReference"], { cwd: ws.root, signal });
+        const { stdout } = await runDotnet(path13.dirname(file), ["msbuild", file, "-nologo", "-getProperty:IsTestProject", "-getItem:PackageReference"], { signal });
         const result = JSON.parse(stdout);
         if (result.Properties.IsTestProject?.toLowerCase() === "true" || result.Items.PackageReference.some((p) => p.Identity.toLowerCase() === "microsoft.net.test.sdk")) tests.push(project);
       }));
@@ -8073,13 +8374,15 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
       if (profile && !Object.hasOwn(profiles, profile)) throw Error("Select an available launch profile.");
       startups.set(ws.id, { target, profile });
     }
+    const folder = path13.dirname(file);
+    const dotnet = await dotnetFor(folder);
     if (runs.get(id)?.state === "running") throw Error("A command is already running.");
     const args = action === "run" ? ["run", "--project", file, ...profile ? ["--launch-profile", profile] : ["--no-launch-profile"]] : action === "watch" ? ["watch", "--project", file, "--non-interactive", "build"] : [testing ? "test" : action === "rebuild" ? "build" : action, file, "--nologo"];
     if (action === "rebuild") args.push("-t:Rebuild");
     if (action === "discover") args.push("--list-tests");
     let directory;
     if (["test", "debugTest", "coverage"].includes(action)) {
-      directory = mkdtempSync(path13.join(os4.tmpdir(), "orca-vstest-"));
+      directory = mkdtempSync(path13.join(os5.tmpdir(), "orca-vstest-"));
       args.push("--logger", "trx", "--results-directory", directory);
       if (action === "coverage") args.push("--collect", "XPlat Code Coverage;Format=cobertura");
       if (methods2) {
@@ -8097,12 +8400,12 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
       coverage.set(ws.id, { token, files: /* @__PURE__ */ new Map() });
       coverageChanged(ws);
     }
-    const child = run2.child = spawn3(dotnet(), args, {
-      cwd: ws.root,
+    const child = run2.child = spawn3(dotnet.exe, args, {
+      cwd: folder,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: process.platform !== "win32",
-      env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_WATCH_SUPPRESS_EMOJIS: "1", ...action === "debugTest" ? { VSTEST_HOST_DEBUG: "1" } : {} }
+      env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_WATCH_SUPPRESS_EMOJIS: "1", ...action === "debugTest" ? { VSTEST_HOST_DEBUG: "1" } : {} })
     });
     if (action === "restore") onRestoreStart(ws);
     const seen = /* @__PURE__ */ new Set();
@@ -8134,7 +8437,7 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
       const match = line.match(/^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\)\s*:\s*(error|warning)\s+([\w-]+)\s*:\s*(.*?)(?:\s+\[[^\]]+\])?$/i);
       if (!match) return;
       const [, file2, row, column, severity, code, message] = match;
-      const rel = path13.relative(ws.root, path13.resolve(ws.root, file2));
+      const rel = path13.relative(ws.root, path13.resolve(folder, file2));
       if (path13.isAbsolute(rel) || rel.startsWith(".." + path13.sep) || !/\.csx?$/i.test(rel)) return;
       const label = rel + "(" + row + "," + column + ") \xB7 " + severity + " " + code + " \xB7 " + message;
       if (seen.has(label)) return;
@@ -8266,7 +8569,7 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
 import path14 from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { access as access2, chmod, constants, readFile as readFile6, rename as rename3, stat as stat2, unlink, writeFile as writeFile3 } from "node:fs/promises";
+import { access as access2, chmod, constants, readFile as readFile6, rename as rename3, stat as stat3, unlink, writeFile as writeFile4 } from "node:fs/promises";
 function changedText(text, edits) {
   const starts = [0];
   for (const match of text.matchAll(/\r\n|\n|\r/g)) starts.push(match.index + match[0].length);
@@ -8353,7 +8656,7 @@ function renameService({ register, tabs, binding, service, post }) {
     async function check(f) {
       if (await resolveFile(tab.ws.root, f.rel, /\.csx?$/i) !== f.file || liveFile(f.file, tab.ws) !== f.live || f.live?.revision !== f.revision || await readFile6(f.file, "utf8") !== f.disk) throw Error("File changed: " + f.rel);
       await access2(f.file, constants.W_OK);
-      if (!((await stat2(f.file)).mode & 146)) throw Error("Read-only file: " + f.rel);
+      if (!((await stat3(f.file)).mode & 146)) throw Error("Read-only file: " + f.rel);
     }
     try {
       for (const f of plan.files) {
@@ -8363,8 +8666,8 @@ function renameService({ register, tabs, binding, service, post }) {
           await editor(f.live, { token, phase: "prepare", revision: f.revision });
         } else {
           f.temp = f.file + "." + randomUUID2() + ".tmp";
-          const mode = (await stat2(f.file)).mode;
-          await writeFile3(f.temp, f.after, { flag: "wx", mode });
+          const mode = (await stat3(f.file)).mode;
+          await writeFile4(f.temp, f.after, { flag: "wx", mode });
           staged.push(f);
           await chmod(f.temp, mode);
         }
@@ -8383,7 +8686,7 @@ function renameService({ register, tabs, binding, service, post }) {
       for (const f of saved.reverse()) {
         try {
           if (f.live) await editor(f.live, { token, phase: "rollback" });
-          else if (await readFile6(f.file, "utf8") === f.after) await writeFile3(f.file, f.disk);
+          else if (await readFile6(f.file, "utf8") === f.after) await writeFile4(f.file, f.disk);
           else throw Error("File changed again");
         } catch {
           failures.push(f.rel);
@@ -8424,21 +8727,23 @@ var Roslyn = class {
   }, onExit = () => {
   }, refresh = () => {
   } }) {
-    const host = await roslynHostArgs(toolDir2);
+    const folder = path15.dirname(path15.join(root, target));
+    const host = await roslynHost(folder, toolDir2);
+    this.toolchain = host.toolchain;
     if (this.closed) throw Error("Roslyn stopped.");
     const uri = pathToFileURL(root).href;
     const folders = [{ uri, name: path15.basename(root) }];
     const solution = /\.slnx?$/i.test(target) ? [path15.join(root, target)] : [];
-    const projectRoot = solution.length ? root : path15.dirname(path15.join(root, target));
     if (!solution.length)
-      folders[0] = { uri: pathToFileURL(projectRoot).href, name: path15.basename(projectRoot) };
+      folders[0] = { uri: pathToFileURL(folder).href, name: path15.basename(folder) };
     const child = spawn4(
-      dotnet(),
-      [...host, ...solution],
+      host.dotnet.exe,
+      [...host.args, ...solution],
       {
-        cwd: toolDir2,
+        cwd: folder,
         stdio: "pipe",
-        windowsHide: true
+        windowsHide: true,
+        env: host.dotnet.env()
       }
     );
     this.child = child;
@@ -8468,6 +8773,18 @@ var Roslyn = class {
       "window/workDoneProgress/create"
     ])
       this.rpc.onRequest(method, () => null);
+    let loadToken = null, restoring = false;
+    this.rpc.onNotification("$/progress", ({ token, value }) => {
+      if (value?.kind === "begin" && /^Loading /.test(value.title || "")) {
+        loadToken = token;
+        restoring = false;
+      } else if (token !== loadToken) return;
+      else if (value?.kind === "report" && /restoring/i.test(value.message || "")) restoring = true;
+      else if (value?.kind === "end") {
+        loadToken = null;
+        if (restoring) this.selfRestoredAt = Date.now();
+      }
+    });
     this.rpc.onRequest("workspace/diagnostic/refresh", () => {
       refresh();
       return null;
@@ -8479,6 +8796,7 @@ var Roslyn = class {
       workspaceFolders: folders,
       capabilities: {
         general: { positionEncodings: ["utf-16"] },
+        window: { workDoneProgress: true },
         workspace: { configuration: true, workspaceFolders: true, workspaceEdit: { documentChanges: true } },
         textDocument: {
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
@@ -8546,19 +8864,42 @@ var Roslyn = class {
 var navigation = /* @__PURE__ */ new Set(["definition", "implementation", "references"]);
 var methods = /* @__PURE__ */ new Set([...navigation, "hover", "signatureHelp", "completion", "diagnostic", "semanticTokens/range", "inlayHint", "referenceCounts", "testDeclarations", "codeAction", "documentSymbol", "formatting"]);
 var toolDir = fileURLToPath2(new URL("./server/", import.meta.url));
+var warnedToolchains = /* @__PURE__ */ new Set();
+var bestEffortNotice = (toolchain) => "Running the .NET " + toolchain.knownMajor + " language service on .NET " + toolchain.sdkMajor + ". Update C# for Orca for full support.";
 var shutdown;
 function createWorker(orca, serverDir = toolDir, startServer = (options) => new Roslyn(options)) {
-  const tabs = /* @__PURE__ */ new Map(), previews = /* @__PURE__ */ new Map(), editorRoutes = /* @__PURE__ */ new Map(), servers = /* @__PURE__ */ new Map(), choices = /* @__PURE__ */ new Map(), jumps = /* @__PURE__ */ new Map(), explorers = /* @__PURE__ */ new Map(), layoutRequests = /* @__PURE__ */ new Map(), problemPanels = /* @__PURE__ */ new Map(), activeEditors = /* @__PURE__ */ new Map(), treeStates = /* @__PURE__ */ new Map();
+  const tabs = /* @__PURE__ */ new Map(), previews = /* @__PURE__ */ new Map(), editorRoutes = /* @__PURE__ */ new Map(), servers = /* @__PURE__ */ new Map(), choices2 = /* @__PURE__ */ new Map(), jumps = /* @__PURE__ */ new Map(), explorers = /* @__PURE__ */ new Map(), layoutRequests = /* @__PURE__ */ new Map(), problemPanels = /* @__PURE__ */ new Map(), activeEditors = /* @__PURE__ */ new Map(), treeStates = /* @__PURE__ */ new Map();
   const indexes = /* @__PURE__ */ new Map(), preparing = /* @__PURE__ */ new Map(), searches = /* @__PURE__ */ new Map(), lastTargets = /* @__PURE__ */ new Map();
   function indexFor(ws) {
     if (!indexes.has(ws.root)) {
       indexes.set(ws.root, workspaceIndex(ws.root, (changes) => {
         refreshRestored(ws, changes).catch((error) => orca.log(error.message));
-      }));
+      }, () => dotnetChanged(ws.root)));
     }
     return indexes.get(ws.root);
   }
   let stopped = false;
+  const settingsReady = (async () => {
+    if (!orca.settings) return;
+    configureDotnet(await orca.settings.get("dotnetPath"));
+    orca.settings.onDidChange?.(({ key: name }) => {
+      if (name !== "dotnetPath") return;
+      orca.settings.get("dotnetPath").then((value) => {
+        if (configureDotnet(value)) dotnetChanged();
+      }).catch((error) => orca.log(error.message));
+    });
+  })().catch((error) => orca.log("Could not read C# settings: " + error.message));
+  function dotnetChanged(root) {
+    forgetDotnet();
+    forgetHelpers();
+    for (const [group, server] of servers) {
+      if (root !== void 0 && server.root !== root) continue;
+      server.restored = true;
+      for (const tab of tabs.values()) if (tab.group === group) post(tab, "refresh", {});
+    }
+    for (const explorer of explorers.values())
+      if (root === void 0 || explorer.ws.root === root) post(explorer, "toolchainChanged", { workspaceId: explorer.ws.id });
+  }
   const key = (...parts) => JSON.stringify(parts);
   function post(tab, event, data) {
     const route = editorRoutes.get(tab.id);
@@ -8569,12 +8910,18 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     );
   }
   async function workspace(workspaceId) {
+    await settingsReady;
     const id = workspaceId ?? (await orca.host.call("workspace.readContext"))?.workspaceId;
     const { workspaces } = await orca.host.call("workspace.list");
     const ws = workspaces.find((w) => w.id === id);
     if (!ws || ws.hostId && ws.hostId !== "local")
       throw Error("Open a local Orca workspace to connect Roslyn.");
     return { id: ws.id, name: ws.name, root: await realpath3(ws.path) };
+  }
+  async function loadedAfterWrites(server, files) {
+    if (!server.selfRestoredAt || !files.length) return false;
+    const written = await Promise.all(files.map((file) => stat4(file).then((info) => info.mtimeMs, () => Infinity)));
+    return written.every((time) => time <= server.selfRestoredAt);
   }
   async function refreshRestored(ws, { assets, targets }) {
     if (stopped) return;
@@ -8611,6 +8958,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
         }
       }
       if (!affected || stopped || servers.get(group) !== server || server.restored) return;
+      if (!targets.includes(server.target) && await loadedAfterWrites(server, assets)) return;
       server.restored = true;
       for (const tab of tabs.values()) if (tab.group === group) post(tab, "refresh", {});
     }));
@@ -8689,7 +9037,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     retireWhenIdle(preview.group, servers.get(preview.group));
   }
   async function release(id, clearChoice = true) {
-    if (clearChoice) choices.delete(id);
+    if (clearChoice) choices2.delete(id);
     preparing.get(id)?.abort();
     releasePreview(id);
     const tab = tabs.get(id);
@@ -8738,7 +9086,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
       if (name === "close") editorRoutes.delete(id);
       return { value: value ?? null };
     } catch (e) {
-      return { error: e.message || String(e), ...e.code === "unbound" ? { code: e.code } : {} };
+      return { error: (e.message || String(e)).slice(0, 16384), ...e.code === "unbound" ? { code: e.code } : {} };
     }
   });
   packageManagement({ register, workspace, explorers, indexFor });
@@ -8782,7 +9130,20 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     if (layoutRequests.get(ws.id) !== snapshot) throw Error("Solution Explorer was refreshed.");
     explorers.set(ws.id, snapshot);
     const tree = treeStates.get(key(ws.id, snapshot.solution));
+    const dotnet = await dotnetFor(snapshot.solution ? targetFolder(ws.root, snapshot.solution) : ws.root);
+    const toolchain = await expectedToolchain(serverDir, dotnet);
+    if (toolchain.bestEffort && !warnedToolchains.has(toolchain.sdkMajor)) {
+      warnedToolchains.add(toolchain.sdkMajor);
+      orca.log(bestEffortNotice(toolchain));
+    }
     return {
+      dotnet: { path: dotnet.exe, sdkVersion: dotnet.sdkVersion },
+      toolchain: {
+        sdkMajor: toolchain.sdkMajor,
+        knownMajor: toolchain.knownMajor,
+        bestEffort: toolchain.bestEffort,
+        ...toolchain.bestEffort ? { notice: bestEffortNotice(toolchain) } : {}
+      },
       activeFile: activeFile(ws),
       tree: tree ? { selected: tree.selected, expanded: [...tree.expanded] } : null,
       workspaceId: ws.id,
@@ -8966,7 +9327,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     }
   });
   register("files", async (input, id) => {
-    let choice = choices.get(id);
+    let choice = choices2.get(id);
     if (!choice || input.reset) {
       const ws2 = await workspace();
       const cache = indexFor(ws2);
@@ -8979,7 +9340,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
         preferred: explorers.get(ws2.id)?.solution,
         index: await cache.read(Boolean(hint))
       };
-      choices.set(id, choice);
+      choices2.set(id, choice);
     }
     const { ws, index } = choice;
     const suggested = [...jumps.entries()].filter(([, j]) => j.expires > Date.now() && j.workspaceId === ws.id).reverse().map(([, j]) => j.path);
@@ -8991,18 +9352,18 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     return { workspace: ws.name, files, suggested };
   });
   register("openCandidate", async ({ path: rel }, id) => {
-    const choice = choices.get(id);
+    const choice = choices2.get(id);
     if (!choice?.index.files.includes(rel)) throw Error("Refresh the workspace file list.");
     await openFile(choice.ws, rel, null);
   });
   register("targets", async ({ path: rel }, id, signal) => {
-    const choice = choices.get(id);
+    const choice = choices2.get(id);
     if (!choice) throw Error("Refresh the workspace file list.");
     const lookup = choice.lookup = /* @__PURE__ */ Symbol();
     choice.owner = null;
     const file = await resolveFile(choice.ws.root, rel, /\.cs$/i);
     const owner = await ownerFor(choice.ws, choice.index, file, signal);
-    if (signal?.aborted || choices.get(id) !== choice || lookup !== choice.lookup)
+    if (signal?.aborted || choices2.get(id) !== choice || lookup !== choice.lookup)
       throw Error("Project lookup cancelled.");
     choice.file = file;
     choice.owner = owner;
@@ -9035,10 +9396,10 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     return bind(id, choice.owner.target, choice);
   }
   register("bind", async ({ target, hash }, id, signal) => {
-    const choice = choices.get(id);
+    const choice = choices2.get(id);
     if (!hash) return bind(id, target, choice);
     if (choice?.unique && path16.resolve(choice.ws.root, choice.unique) === choice.file) {
-      const result = await verifiedBind(id, choices, hash, signal);
+      const result = await verifiedBind(id, choices2, hash, signal);
       if (result?.target) return result;
     }
     throw Error("The workspace changed. Try navigation again.");
@@ -9255,7 +9616,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const tab = binding(id);
     const file = await resolveFile(tab.ws.root, rel, /\.csx?$/i);
     const live = servers.get(tab.group)?.documents.get(pathToFileURL2(file).href);
-    const info = live || await stat3(file);
+    const info = live || await stat4(file);
     const version = live ? "live:" + live.version : "disk:" + info.mtimeMs + ":" + info.size;
     if (tab.preview?.file !== file || tab.preview.version !== version) {
       const text = live?.text ?? await readFile7(file, { encoding: "utf8", signal });
@@ -9398,12 +9759,17 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const tab = binding(id);
     return openFile(tab.ws, rel, range, { target: tab.target });
   });
-  register(
-    "restore",
-    () => run(dotnet(), ["tool", "restore", "--tool-manifest", path16.join(serverDir, "dotnet-tools.json")], {
-      cwd: serverDir
-    }).then(() => true)
-  );
+  register("restore", async (_, id) => {
+    const tab = tabs.get(id) || previews.get(id);
+    const ws = tab?.ws ?? await workspace();
+    const dotnet = await dotnetFor(tab?.target ? targetFolder(ws.root, tab.target) : ws.root);
+    const { dir } = await helperDirectory(serverDir, dotnet);
+    await run(dotnet.exe, ["tool", "restore", "--tool-manifest", path16.join(dir, "dotnet-tools.json")], {
+      cwd: dir,
+      env: dotnet.env()
+    });
+    return true;
+  });
   function expireLease(id, tab) {
     tab.expiry = setTimeout(() => {
       if (previews.get(id) === tab) releasePreview(id);

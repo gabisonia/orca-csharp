@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, chmod, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, chmod, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
-import { dotnet, run } from '../src/worker/workspace.mjs'
+import { copyFixture, dotnet, framework, sdk } from './framework.mjs'
+
 
 const fixture = fileURLToPath(new URL('./fixture', import.meta.url))
 const packageDir = process.env.CSHARP_TEST_PACKAGE || process.env.CSHARP_BENCH_PACKAGE
@@ -19,7 +20,7 @@ test(
   async (t) => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-browser-csharp-')))
     t.after(() => rm(root, { recursive: true, force: true }))
-    await cp(fixture, root, { recursive: true, filter: (p) => !['bin', 'obj'].includes(path.basename(p)) })
+    await copyFixture(fixture, root)
     await writeFile(path.join(root, 'Shared.cs'), 'class Shared {}')
     await writeFile(path.join(root, 'Core/Catalog.cs'), [
       'namespace Demo { public static class Names { public static int OldMember = 1; } }',
@@ -38,7 +39,7 @@ test(
         '<ItemGroup><Compile Include="../Shared.cs" Link="Models/Shared.cs"/></ItemGroup></Project>',
       ),
     )
-    await run(dotnet(), ['restore', 'Greetings.slnx'], { cwd: root })
+    await dotnet(['restore', 'Greetings.slnx'], { cwd: root })
     const other = path.join(root, 'App')
     const browser = await chromium.launch()
     t.after(() => browser.close())
@@ -230,6 +231,12 @@ test(
     failProjectLoad = new Promise(resolve => { finishProjectLoad = resolve })
     // The community package builds its helpers on first use, within the panel's 120s request timeout.
     if (packageDir) await item('App').waitFor({ timeout: 120000 })
+    const built = JSON.parse(await readFile(path.join(server, 'toolchain.json'), 'utf8'))
+    const install = '.NET SDK ' + sdk.sdkVersion + ' · ' + sdk.exe
+    await panel.locator('#toolchain:not([hidden])').waitFor()
+    assert.equal(await panel.locator('#toolchain').textContent(), built.bestEffort
+      ? 'Running the .NET ' + built.knownMajor + ' language service on .NET ' + built.sdkMajor + '. Update C# for Orca for full support. ' + install
+      : install)
     await item('App').focus()
     await item('App').press('ArrowRight')
     await panel.locator('[aria-label="App"][aria-busy="true"]').waitFor()
@@ -251,9 +258,9 @@ test(
     await rm(assetsFile)
     await panel.locator('[aria-label="Packages"][aria-expanded="false"]').waitFor()
     await item('Packages').click()
-    await item('Restore required · net10.0').waitFor()
+    await item('Restore required · ' + framework).waitFor()
     await writeFile(assetsFile, assets)
-    await item('Restore required · net10.0').waitFor({ state: 'detached' })
+    await item('Restore required · ' + framework).waitFor({ state: 'detached' })
     await item('Microsoft.NETCore.App').waitFor()
     await item('Dependencies').click()
     await item('App').press('ArrowRight')
@@ -800,7 +807,7 @@ test(
       await item('Greetings.slnx').getByRole('button', { name: 'Build', exact: true }).click()
       await output.filter({ hasText: /Build saved files.*Greetings.slnx.*failed/ }).waitFor()
       await panel.locator('#task-output button').filter({ hasText: /Peer.cs.*CS0117/ }).waitFor()
-      await cp(new URL('./vstest-fixture/', import.meta.url), path.join(root, 'Tests'), { recursive: true })
+      await copyFixture(new URL('./vstest-fixture/', import.meta.url), path.join(root, 'Tests'))
       await panel.getByRole('button', { name: 'Refresh Solution Explorer' }).click()
       await item('Suite').waitFor()
       const testPanel = await openTool('testing')

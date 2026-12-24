@@ -1,9 +1,28 @@
 import path from 'node:path'
 import { lstatSync, watch } from 'node:fs'
+
+// The SDK for a folder comes from the nearest global.json at or above it.
+function watchSdkSelection(root, onChange) {
+  const watchers = []
+  for (let dir = path.dirname(root); ; dir = path.dirname(dir)) {
+    try {
+      const watcher = watch(dir, { persistent: false }, (_, name) => {
+        if (name === 'global.json') onChange()
+      })
+      watcher.on('error', () => watcher.close())
+      watchers.push(watcher)
+    } catch {
+      // A folder without read access cannot hold a global.json the SDK would read.
+    }
+    if (path.dirname(dir) === dir) break
+  }
+  return () => { for (const watcher of watchers) watcher.close() }
+}
 import { indexWorkspace } from './workspace.mjs'
 
-export function workspaceIndex(root, onRestore) {
+export function workspaceIndex(root, onRestore, onSdkChange) {
   let index, knownSources, restoreTimer, activeRestores = 0
+  const stopSdkWatch = onSdkChange ? watchSdkSelection(root, onSdkChange) : () => {}
   const sizes = new Map()
   const assets = new Set(), targets = new Set()
   function scheduleRestore() {
@@ -65,6 +84,7 @@ export function workspaceIndex(root, onRestore) {
     close() {
       clearTimeout(restoreTimer)
       watcher?.close()
+      stopSdkWatch()
     },
   }
   let watcher
@@ -77,6 +97,7 @@ export function workspaceIndex(root, onRestore) {
         return
       }
       if (name && /\.nuget\.g\.(props|targets)$/i.test(name)) return
+      if (name && path.basename(name) === 'global.json') onSdkChange?.()
       if (name && /(?:^|[/\\])(?:\.git|\.orca|bin|obj|node_modules|packages)(?:[/\\]|$)/.test(name)) return
       const source = name && /\.csx?$/i.test(name)
       // Some watchers report a rewrite of an existing source file as a rename.

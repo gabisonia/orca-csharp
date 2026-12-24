@@ -1,10 +1,14 @@
 import { access, readdir, realpath, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileHint } from '../file-hint.mjs'
-import { dotnet, run } from './dotnet.mjs'
+import { dotnetFor, run, runDotnet } from './dotnet.mjs'
 import { helperDirectory } from './helpers.mjs'
 
-export { dotnet, run }
+export { dotnetFor, run, runDotnet }
+
+export function targetFolder(root, target) {
+  return path.dirname(path.resolve(root, target))
+}
 const ignored = new Set(['.git', '.vs', '.idea', '.orca', 'bin', 'obj', 'node_modules', 'packages'])
 
 export function inside(root, file) {
@@ -75,9 +79,10 @@ export async function candidates(root, index, input, suggested = []) {
 
 export async function solutionLayouts(root, index, solutions, serverDir) {
   if (!solutions.length) return []
-  const helpers = await helperDirectory(serverDir)
-  const reader = run(dotnet(), [path.join(helpers, 'tree/SolutionTree.dll')], {
-    cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+  const dotnet = await dotnetFor(root)
+  const { dir: helpers, toolchain } = await helperDirectory(serverDir, dotnet)
+  const reader = run(dotnet.exe, ['exec', ...rollForward(toolchain), path.join(helpers, 'tree/SolutionTree.dll')], {
+    cwd: root, maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: dotnet.env(),
   })
   reader.child.stdin.on('error', () => {})
   reader.child.stdin.end(JSON.stringify(solutions))
@@ -98,7 +103,7 @@ async function evaluateFrameworks(root, project, items, properties) {
   async function evaluate(framework) {
     const args = ['msbuild', file, '-nologo', '-getItem:' + items, '-getProperty:TargetFrameworks,' + properties]
     if (framework) args.push('-property:TargetFramework=' + framework)
-    const { stdout } = await run(dotnet(), args, { cwd: root, maxBuffer: 64 * 1024 * 1024 })
+    const { stdout } = await runDotnet(path.dirname(file), args, { maxBuffer: 64 * 1024 * 1024 })
     return JSON.parse(stdout)
   }
   const initial = await evaluate()
@@ -167,36 +172,46 @@ export async function compileItems(root, project) {
   return [...items.values()].sort((a, b) => a.display.localeCompare(b.display))
 }
 
-export async function roslynHostArgs(toolDir, signal) {
-  const helpers = await helperDirectory(toolDir)
-  const manifest = JSON.parse(await readFile(path.join(toolDir, 'dotnet-tools.json'), 'utf8'))
+export function rollForward(toolchain) {
+  return toolchain.bestEffort ? ['--roll-forward', 'Major'] : []
+}
+
+export async function roslynHost(dir, toolDir, signal) {
+  const dotnet = await dotnetFor(dir)
+  const { dir: helpers, toolchain } = await helperDirectory(toolDir, dotnet)
   const { stdout } = await run(
-    dotnet(),
+    dotnet.exe,
     ['nuget', 'locals', 'global-packages', '--list', '--force-english-output'],
-    { cwd: toolDir, signal },
+    { cwd: helpers, signal, env: dotnet.env() },
   )
   const cache = stdout.match(/^global-packages:\s*(.+)$/m)?.[1].trim()
   if (!cache) throw Error('Could not locate the .NET global packages folder.')
   const runtime = path.join(
     cache,
     'csharp-ls',
-    manifest.tools['csharp-ls'].version,
+    toolchain.csharpLs,
     'tools',
-    'net10.0',
+    toolchain.csharpLsFramework,
     'any',
     'CSharpLanguageServer',
   )
   await access(runtime + '.deps.json').catch(() => {
     throw Error('Run dotnet tool restore to install csharp-ls.')
   })
-  return [
-    'exec',
-    '--depsfile',
-    runtime + '.deps.json',
-    '--runtimeconfig',
-    runtime + '.runtimeconfig.json',
-    path.join(helpers, 'Orca.Roslyn.dll'),
-  ]
+  return {
+    dotnet,
+    helpers,
+    toolchain,
+    args: [
+      'exec',
+      ...rollForward(toolchain),
+      '--depsfile',
+      runtime + '.deps.json',
+      '--runtimeconfig',
+      runtime + '.runtimeconfig.json',
+      path.join(helpers, 'Orca.Roslyn.dll'),
+    ],
+  }
 }
 
 export async function findProjectTarget(root, index, relative, { toolDir, project, target, signal }) {
@@ -210,12 +225,12 @@ export async function findProjectTarget(root, index, relative, { toolDir, projec
 }
 
 export function restoreInputs(root, target, toolDir) {
-  return projectQuery(root, toolDir, '--restore-inputs', target)
+  return projectQuery(targetFolder(root, target), toolDir, '--restore-inputs', path.resolve(root, target))
 }
 
-async function projectQuery(root, toolDir, command, input, signal) {
-  const host = await roslynHostArgs(toolDir, signal)
-  const lookup = run(dotnet(), [...host, command], { cwd: root, signal, windowsHide: true })
+async function projectQuery(dir, toolDir, command, input, signal) {
+  const host = await roslynHost(dir, toolDir, signal)
+  const lookup = run(host.dotnet.exe, [...host.args, command], { cwd: dir, signal, windowsHide: true, env: host.dotnet.env() })
   lookup.child.stdin.on('error', () => {})
   lookup.child.stdin.end(JSON.stringify(input))
   const { stdout } = await lookup

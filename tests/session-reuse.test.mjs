@@ -7,11 +7,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createWorker, Roslyn } from '../dist/csharp/worker.mjs'
 import { fileHint } from '../src/file-hint.mjs'
-import { dotnet, run } from '../src/worker/workspace.mjs'
+import { dotnet, framework } from './framework.mjs'
+
 
 const serverDir = fileURLToPath(new URL('../dist/csharp/server/', import.meta.url))
+const toolchain = JSON.parse(await readFile(path.join(serverDir, 'toolchain.json'), 'utf8'))
+const restoresOnLoad = toolchain.csharpLs.localeCompare('0.29.0', undefined, { numeric: true }) >= 0
 const workspaceId = 'local'
-const projectXml = items => '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup>' + items + '</ItemGroup></Project>'
+const projectXml = items => '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>' + framework + '</TargetFramework></PropertyGroup><ItemGroup>' + items + '</ItemGroup></Project>'
 const context = name => ({ workspaceId, solution: name + '.slnx', project: name + '/' + name + '.csproj' })
 
 async function fixture(t, projectItems) {
@@ -133,7 +136,7 @@ test('Explorer warmup shares an in-flight session and linked files follow the se
 test('restore refreshes only sessions using the changed assets and replays unsaved files', { timeout: 90000 }, async t => {
   const ref = '<ProjectReference Include="../Common/Common.csproj"/>'
   const root = await fixture(t, { First: ref, Second: ref, Common: '' })
-  const cli = (...args) => run(dotnet(), args, { cwd: root })
+  const cli = (...args) => dotnet(args, { cwd: root })
   const library = path.join(root, 'Library')
   await mkdir(library)
   await writeFile(path.join(library, 'Library.csproj'), projectXml(''))
@@ -156,7 +159,12 @@ test('restore refreshes only sessions using the changed assets and replays unsav
     await sync(name, code(name))
     const report = await diag(name)
     assert.ok(report.items.some(d => d.code === 'CS0029'))
-    if (name === 'First') assert.ok(report.items.some(d => d.code === 'CS0246'))
+    if (name === 'First') assert.equal(report.items.some(d => d.code === 'CS0246'), !restoresOnLoad)
+  }
+  if (restoresOnLoad) {
+    await delay(1500)
+    assert.deepEqual(posts.filter(p => p.event === 'refresh').map(p => p.panel), [])
+    assert.equal(servers.filter(s => s.target === 'First.slnx').length, 1)
   }
   const latest = target => servers.findLast(s => s.target === target + '.slnx').server
   const second = latest('Second')
