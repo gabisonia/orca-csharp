@@ -5,6 +5,7 @@ import os from 'node:os'
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { projectTasks } from '../src/worker/tasks.mjs'
+import { framework } from './framework.mjs'
 
 test('launch profiles supply arguments and environment and release the API port on stop', { timeout: 90000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-launch-')))
@@ -14,7 +15,7 @@ test('launch profiles supply arguments and environment and release the API port 
   for (const name of ['Console', 'Api']) {
     await mkdir(path.join(root, name, 'Properties'), { recursive: true })
     const sdk = name === 'Api' ? 'Microsoft.NET.Sdk.Web' : 'Microsoft.NET.Sdk'
-    await writeFile(path.join(root, name, name + '.csproj'), '<Project Sdk="' + sdk + '"><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><OutputType>Exe</OutputType></PropertyGroup></Project>')
+    await writeFile(path.join(root, name, name + '.csproj'), '<Project Sdk="' + sdk + '"><PropertyGroup><TargetFramework>' + framework + '</TargetFramework><ImplicitUsings>enable</ImplicitUsings><OutputType>Exe</OutputType></PropertyGroup></Project>')
     await writeFile(path.join(root, name, 'Properties/launchSettings.json'), JSON.stringify({ profiles }))
     await writeFile(path.join(root, name, 'Program.cs'), name === 'Api' ?
       'var app = WebApplication.CreateBuilder(args).Build(); app.MapGet("/", () => "running"); app.Run();' :

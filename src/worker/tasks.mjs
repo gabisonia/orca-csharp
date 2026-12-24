@@ -8,7 +8,7 @@ import { testResults } from './test-results.mjs'
 import { createInterface } from 'node:readline'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { dotnet, resolveFile, run as runCli } from './workspace.mjs'
+import { dotnetFor, resolveFile, run as runCli, runDotnet } from './workspace.mjs'
 
 function terminate(child) {
   if (!child?.pid) return
@@ -53,7 +53,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     for (let i = 0; i < projects.length; i += 4) {
       await Promise.all(projects.slice(i, i + 4).map(async project => {
         const file = await resolveFile(ws.root, project, /\.csproj$/i)
-        const { stdout } = await runCli(dotnet(), ['msbuild', file, '-nologo', '-getProperty:IsTestProject', '-getItem:PackageReference'], { cwd: ws.root, signal })
+        const { stdout } = await runDotnet(path.dirname(file), ['msbuild', file, '-nologo', '-getProperty:IsTestProject', '-getItem:PackageReference'], { signal })
         const result = JSON.parse(stdout)
         if (result.Properties.IsTestProject?.toLowerCase() === 'true' ||
             result.Items.PackageReference.some(p => p.Identity.toLowerCase() === 'microsoft.net.test.sdk')) tests.push(project)
@@ -87,6 +87,8 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       if (profile && !Object.hasOwn(profiles, profile)) throw Error('Select an available launch profile.')
       startups.set(ws.id, { target, profile })
     }
+    const folder = path.dirname(file)
+    const dotnet = await dotnetFor(folder)
     if (runs.get(id)?.state === 'running') throw Error('A command is already running.')
     const args = action === 'run' ? ['run', '--project', file, ...(profile ? ['--launch-profile', profile] : ['--no-launch-profile'])] :
       action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
@@ -110,9 +112,9 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     const run = { token, target, action, workspaceId, state: 'running', output: '', errors: [], tests: [] }
     runs.set(id, run)
     if (action === 'coverage') { coverage.set(ws.id, { token, files: new Map() }); coverageChanged(ws) }
-    const child = run.child = spawn(dotnet(), args, {
-      cwd: ws.root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
-      env: { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1', ...(action === 'debugTest' ? { VSTEST_HOST_DEBUG: '1' } : {}) },
+    const child = run.child = spawn(dotnet.exe, args, {
+      cwd: folder, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
+      env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1', ...(action === 'debugTest' ? { VSTEST_HOST_DEBUG: '1' } : {}) }),
     })
     if (action === 'restore') onRestoreStart(ws)
     const seen = new Set()
@@ -141,7 +143,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       const match = line.match(/^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\)\s*:\s*(error|warning)\s+([\w-]+)\s*:\s*(.*?)(?:\s+\[[^\]]+\])?$/i)
       if (!match) return
       const [, file, row, column, severity, code, message] = match
-      const rel = path.relative(ws.root, path.resolve(ws.root, file))
+      const rel = path.relative(ws.root, path.resolve(folder, file))
       if (path.isAbsolute(rel) || rel.startsWith('..' + path.sep) || !/\.csx?$/i.test(rel)) return
       const label = rel + '(' + row + ',' + column + ') · ' + severity + ' ' + code + ' · ' + message
       if (seen.has(label)) return

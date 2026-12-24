@@ -1,24 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, realpath, mkdtemp, writeFile, mkdir, symlink, cp, rm } from 'node:fs/promises'
+import { readFile, realpath, mkdtemp, writeFile, mkdir, symlink, rm } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Roslyn, createWorker } from '../dist/csharp/worker.mjs'
-import {
-  indexWorkspace,
-  candidates,
-  resolveFile,
-  dotnet,
-  run,
-  findProjectTarget,
-  solutionLayouts,
-  compileItems,
-  projectDependencies,
-} from '../src/worker/workspace.mjs'
+import { indexWorkspace, candidates, resolveFile, findProjectTarget, solutionLayouts, compileItems, projectDependencies } from '../src/worker/workspace.mjs'
 
 import { fileHint } from '../src/file-hint.mjs'
+import { copyFixture, dotnet, framework, previousFramework } from './framework.mjs'
 
 const fixture = fileURLToPath(new URL('./fixture/', import.meta.url))
 const server = fileURLToPath(new URL('../dist/csharp/server/', import.meta.url))
@@ -47,7 +38,7 @@ test('search preserves ambiguous matches and excludes generated files and escapi
 })
 test('solution membership, logical links and exclusions come from evaluated projects', async (t) => {
   const root = await temporary(t)
-  await cp(fixture, root, { recursive: true, filter: (f) => !['bin', 'obj'].includes(path.basename(f)) })
+  await copyFixture(fixture, root)
   await writeFile(
     path.join(root, 'CoreOnly.slnx'),
     '<Solution><Project Path="Core/Core.csproj" /></Solution>',
@@ -82,12 +73,12 @@ test('solution membership, logical links and exclusions come from evaluated proj
   // The other solution gains a linked source through an imported, framework-specific item.
   await symlink(path.join(root, 'Shared.cs'), path.join(root, 'Alias.cs'))
   await writeFile(path.join(root, 'Core/Links.props'), `<Project>
-    <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <ItemGroup Condition="'$(TargetFramework)' == '${framework}'">
       <Compile Include="../Alias.cs" Link="External/Shared.cs" />
     </ItemGroup>
   </Project>`)
   await writeFile(path.join(root, 'Core/Core.csproj'), `<Project Sdk="Microsoft.NET.Sdk">
-    <PropertyGroup><TargetFrameworks>net9.0;net10.0</TargetFrameworks></PropertyGroup>
+    <PropertyGroup><TargetFrameworks>${previousFramework};${framework}</TargetFrameworks></PropertyGroup>
     <Import Project="Links.props" />
   </Project>`)
   assert.deepEqual(await targetFor('Shared.cs', 'CoreOnly.slnx'), {
@@ -95,37 +86,38 @@ test('solution membership, logical links and exclusions come from evaluated proj
   })
   const standalone = await findProjectTarget(root, { ...index, solutions: [] }, 'Core/IGreeting.cs', { toolDir: server })
   assert.equal(standalone.target, 'Core/Core.csproj')
-  await run(dotnet(), ['new', 'sln', '--format', 'sln', '--name', 'Legacy'], { cwd: root })
-  await run(dotnet(), ['sln', 'Legacy.sln', 'add', 'Core/Core.csproj', '--solution-folder', 'Libraries/Contracts'], { cwd: root })
+  await dotnet(['new', 'sln', '--format', 'sln', '--name', 'Legacy'], { cwd: root })
+  await dotnet(['sln', 'Legacy.sln', 'add', 'Core/Core.csproj', '--solution-folder', 'Libraries/Contracts'], { cwd: root })
   const [legacy] = await solutionLayouts(root, await indexWorkspace(root), ['Legacy.sln'], server)
   assert.deepEqual(legacy.projects, [{ path: 'Core/Core.csproj', folder: '/Libraries/Contracts/' }])
   assert.deepEqual(legacy.folders, greetings.folders)
 })
 test('dependency groups use evaluated references and restored package versions', async t => {
   const root = await temporary(t)
-  await cp(fixture, root, { recursive: true, filter: f => !['bin', 'obj'].includes(path.basename(f)) })
+  await copyFixture(fixture, root)
   const project = 'App/App.csproj', file = path.join(root, project)
   await writeFile(file, (await readFile(file, 'utf8')).replace('</ItemGroup>',
     '<PackageReference Include="Example.Library" Version="[1.2.0,2.0.0)" /></ItemGroup>'))
   const before = await projectDependencies(root, project)
-  assert.deepEqual(before.missing, ['net10.0'])
+  assert.deepEqual(before.missing, [framework])
   assert.deepEqual(before.groups.Packages, ['Example.Library'])
   assert.ok(before.groups.Projects.some(ref => ref.endsWith('Core.csproj')))
   assert.ok(before.groups.Frameworks.includes('Microsoft.NETCore.App'))
-  await run(dotnet(), ['pack', 'Core/Core.csproj', '-o', 'feed', '-p:PackageId=Example.Library',
+  await dotnet(['pack', 'Core/Core.csproj', '-o', 'feed', '-p:PackageId=Example.Library',
     '-p:PackageVersion=1.2.0'], { cwd: root })
-  await run(dotnet(), ['restore', project, '--source', path.join(root, 'feed'), '--packages', path.join(root, 'packages')], { cwd: root })
+  await dotnet(['restore', project, '--source', path.join(root, 'feed'), '--packages', path.join(root, 'packages')], { cwd: root })
   const after = await projectDependencies(root, project)
   assert.deepEqual(after.missing, [])
   assert.deepEqual(after.groups.Packages, ['Example.Library · 1.2.0'])
 })
 test('connecting tabs out of order keeps their file and selected solution', async (t) => {
   const root = await temporary(t)
-  await cp(fixture, root, { recursive: true, filter: (f) => !['bin', 'obj'].includes(path.basename(f)) })
+  await copyFixture(fixture, root)
   await writeFile(path.join(root, 'Other.slnx'), '<Solution><Project Path="Core/Core.csproj" /></Solution>')
   const handlers = new Map()
   const stop = createWorker(
     {
+      log: message => t.diagnostic(message),
       panels: { handle: (name, fn) => handlers.set(name, fn) },
       host: {
         call: async (method) => {
@@ -161,7 +153,7 @@ test(
   { timeout: 110000 },
   async (t) => {
     const root = await temporary(t)
-    await cp(fixture, root, { recursive: true, filter: (f) => !['bin', 'obj'].includes(path.basename(f)) })
+    await copyFixture(fixture, root)
     await writeFile(
       path.join(root, 'Core/Readers.cs'),
       [
@@ -193,7 +185,7 @@ test(
         'namespace Consumer { using ReaderContract = First.IReader; public class AliasUse { public ReaderContract Create() => new Other(); } }',
       ].join('\n'),
     )
-    await run(dotnet(), ['restore', path.join(root, 'Greetings.slnx')], { cwd: root })
+    await dotnet(['restore', path.join(root, 'Greetings.slnx')], { cwd: root })
     const handlers = new Map(),
       posts = [],
       opened = []

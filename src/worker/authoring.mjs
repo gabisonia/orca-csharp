@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
-import { compileItems, dotnet, inside, resolveFile, run } from './workspace.mjs'
+import { compileItems, inside, resolveFile, runDotnet } from './workspace.mjs'
 
 const fileTypes = new Map([['Class', 'class'], ['Interface', 'interface'], ['Record', 'record']])
 const keywords = new Set(('abstract as base bool break byte case catch char checked class const continue decimal default ' +
@@ -8,11 +8,11 @@ const keywords = new Set(('abstract as base bool break byte case catch char chec
   'interface internal is lock long namespace new null object operator out override params private protected public ' +
   'readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ' +
   'ulong unchecked unsafe ushort using virtual void volatile while').split(' '))
-const environment = { ...process.env, DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_NOLOGO: '1' }
+const environment = { DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_NOLOGO: '1' }
 
-async function projectTemplates(root) {
-  const { stdout } = await run(dotnet(), ['new', 'list', '--type', 'project', '--language', 'C#', '--columns', 'type'],
-    { cwd: root, env: environment })
+async function projectTemplates(directory) {
+  const { stdout } = await runDotnet(directory, ['new', 'list', '--type', 'project', '--language', 'C#', '--columns', 'type'],
+    { env: environment })
   return stdout.split(/\r?\n/).flatMap(line => {
     const match = line.trimEnd().match(/^(.+?)\s{2,}(\S+)\s+project$/)
     return match ? [{ label: match[1], value: match[2].split(',')[0] }] : []
@@ -39,10 +39,10 @@ export function projectAuthoring({ register, workspace, explorers, indexFor, ope
     return { ws, file, layout, directory: path.dirname(file) }
   }
   register('authoringOptions', async input => {
-    const { ws, layout } = await context(input)
+    const { ws, layout, directory } = await context(input)
     if (input.project) return { fileTypes: [...fileTypes.keys()] }
     const index = await indexFor(ws).read()
-    return { templates: await projectTemplates(ws.root),
+    return { templates: await projectTemplates(directory),
       existing: index.projects.filter(project => !layout.projects.some(entry => entry.path === project)) }
   })
   register('addItem', async input => {
@@ -67,14 +67,14 @@ export function projectAuthoring({ register, workspace, explorers, indexFor, ope
         addition = await resolveFile(ws.root, existing, /\.csproj$/i)
         if (layout.projects.some(entry => entry.path === existing)) throw Error('The project already belongs to this solution.')
       } else {
-        if (!/^[\w][\w.-]*$/.test(name) || !((await projectTemplates(ws.root)).some(t => t.value === template)))
+        if (!/^[\w][\w.-]*$/.test(name) || !((await projectTemplates(directory)).some(t => t.value === template)))
           throw Error('Choose an installed project template and enter a project name.')
         const staging = await mkdtemp(path.join(directory, '.orca-new-'))
         try {
-          const { stdout } = await run(dotnet(), ['new', template, '--help'], { cwd: directory, env: environment })
+          const { stdout } = await runDotnet(directory, ['new', template, '--help'], { env: environment })
           const options = stdout.includes('--no-restore') ? ['--no-restore'] : []
-          await run(dotnet(), ['new', template, '--language', 'C#', '--name', name, '--output', staging, '--no-update-check', ...options],
-            { cwd: directory, env: environment })
+          await runDotnet(directory, ['new', template, '--language', 'C#', '--name', name, '--output', staging, '--no-update-check', ...options],
+            { env: environment })
           const projects = (await readdir(staging)).filter(f => /\.csproj$/i.test(f))
           if (projects.length !== 1) throw Error('Choose a template that creates one C# project.')
           const destination = path.join(directory, name)
@@ -84,8 +84,8 @@ export function projectAuthoring({ register, workspace, explorers, indexFor, ope
           addition = path.join(destination, projects[0])
         } finally { await rm(staging, { recursive: true, force: true }) }
       }
-      await run(dotnet(), ['sln', file, 'add', addition, '--include-references', 'false',
-        ...(folder ? ['--solution-folder', folder.replace(/^\/+|\/+$/g, '')] : ['--in-root'])], { cwd: ws.root, env: environment })
+      await runDotnet(directory, ['sln', file, 'add', addition, '--include-references', 'false',
+        ...(folder ? ['--solution-folder', folder.replace(/^\/+|\/+$/g, '')] : ['--in-root'])], { env: environment })
       indexFor(ws).invalidate(true)
       return { project: path.relative(ws.root, addition) }
     } finally { busy.delete(ws.root) }

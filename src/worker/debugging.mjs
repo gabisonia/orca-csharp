@@ -2,7 +2,7 @@ import path from 'node:path'
 import { hotReloadSession } from './hot-reload.mjs'
 import { debugAdapter } from './debug-adapter.mjs'
 import { launchSettings } from './launch.mjs'
-import { dotnet, inside, resolveFile, run } from './workspace.mjs'
+import { dotnetFor, inside, resolveFile, run } from './workspace.mjs'
 
 export function managedDebugging({ register, workspace, tabs, binding, indexFor, openFile, post, startups, toolDir, createAdapter = debugAdapter }) {
   const sessions = new Map(), breakpoints = new Map()
@@ -84,10 +84,10 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
     try { await adapter?.stop() }
     finally { await releaseHotReload(s); s.phase = 'ended'; publish(s.ws) }
   }
-  async function initialize(s) {
+  async function initialize(s, dotnet) {
     const ws = s.ws
     s.adapter = createAdapter((name, body) => event(s, name, body).catch(error => { s.message = error.message; publish(ws) }),
-      message => { s.phase = 'ended'; releaseHotReload(s); s.message ||= message; publish(ws) })
+      message => { s.phase = 'ended'; releaseHotReload(s); s.message ||= message; publish(ws) }, dotnet.env())
     return s.adapter.request('initialize', { adapterID: 'coreclr', pathFormat: 'path', linesStartAt1: true, columnsStartAt1: true, supportsVariableType: true })
   }
   async function launch(ws, selection) {
@@ -104,13 +104,14 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
       const profiles = await launchSettings(ws.root, project)
       if (profile && !Object.hasOwn(profiles, profile)) throw Error('The saved launch profile changed. Select it again.')
       const settings = profiles[profile] || {}
-      const cwd = path.dirname(file), options = { cwd, signal: s.controller.signal }
-      await run(dotnet(), ['build', file, '-c', 'Debug', '--nologo'], options)
-      const { stdout } = await run(dotnet(), ['msbuild', file, '-nologo', '-p:Configuration=Debug', '-getProperty:TargetPath'], options)
+      const cwd = path.dirname(file)
+      const dotnet = await dotnetFor(cwd), options = { cwd, signal: s.controller.signal, env: dotnet.env() }
+      await run(dotnet.exe, ['build', file, '-c', 'Debug', '--nologo'], options)
+      const { stdout } = await run(dotnet.exe, ['msbuild', file, '-nologo', '-p:Configuration=Debug', '-getProperty:TargetPath'], options)
       const program = await resolveFile(ws.root, path.relative(ws.root, stdout.trim()), /\.dll$/i)
       const args = (settings.commandLineArgs || '').match(/(?:[^\s"]+|"(?:\\"|[^"])*")+/g) || []
       const env = { ...(settings.applicationUrl ? { ASPNETCORE_URLS: settings.applicationUrl } : {}), ...settings.environmentVariables }
-      const capabilities = await initialize(s)
+      const capabilities = await initialize(s, dotnet)
       if (capabilities.supportsOrcaHotReload && toolDir) {
         try {
           s.hotReload = await hotReloadSession(toolDir, file, options.signal)
@@ -180,7 +181,7 @@ export function managedDebugging({ register, workspace, tabs, binding, indexFor,
       const s = { ws, project, phase: 'starting', frames: [], variables: [], output: '', controller: new AbortController() }
       sessions.set(ws.id, s)
       try {
-        await initialize(s)
+        await initialize(s, await dotnetFor(path.dirname(path.resolve(ws.root, project))))
         await s.adapter.request('attach', { processId: pid })
         for (const file of marks(ws).keys()) await setBreaks(s, file)
         s.phase = 'running'

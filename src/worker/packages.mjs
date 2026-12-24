@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { dotnet, projectDependencies, resolveFile, run } from './workspace.mjs'
+import { projectDependencies, resolveFile, runDotnet } from './workspace.mjs'
 
 const packageId = /^[a-z0-9_][a-z0-9_.-]*$/i
 export function packageManagement({ register, workspace, explorers, indexFor }) {
@@ -12,11 +12,11 @@ export function packageManagement({ register, workspace, explorers, indexFor }) 
     return { ws, file, cwd: path.dirname(file) }
   }
   register('packageSearch', async (input, _id, signal) => {
-    const { cwd } = await projectContext(input)
+    const { ws, cwd } = await projectContext(input)
     const query = input.query?.trim()
     if (!query || query.startsWith('-')) throw Error('Enter a package name.')
     const args = ['package', 'search', query, '--format', 'json', ...(input.exact ? ['--exact-match'] : ['--take', '40'])]
-    const { stdout } = await run(dotnet(), args, { cwd, signal, maxBuffer: 8 * 1024 * 1024 })
+    const { stdout } = await runDotnet(cwd, args, { signal, maxBuffer: 8 * 1024 * 1024 })
     const data = JSON.parse(stdout)
     const results = new Map()
     for (const source of data.searchResult || []) for (const pkg of source.packages || []) {
@@ -43,8 +43,8 @@ export function packageManagement({ register, workspace, explorers, indexFor }) 
     let completed = false
     try {
       const args = ['package', action, id, '--project', file, ...(action === 'add' ? ['--version', version] : [])]
-      await run(dotnet(), args, { cwd })
-      if (action === 'remove') await run(dotnet(), ['restore', file], { cwd })
+      await runDotnet(cwd, args)
+      if (action === 'remove') await runDotnet(cwd, ['restore', file])
       completed = true
       return { message: (action === 'remove' ? 'Removed ' + id : 'Restored ' + id + ' ' + version) }
     } catch (error) {
