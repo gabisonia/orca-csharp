@@ -6172,17 +6172,15 @@ async function sourceHash(source) {
   }
   return hash.digest("hex");
 }
-async function sdkVersionIn(dotnet, cwd) {
-  const { stdout } = await run(dotnet.exe, ["--version"], { cwd, windowsHide: true, env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US" }) });
-  return stdout.trim().split(/\r?\n/).pop();
-}
 async function buildHelpers(source, output, artifacts, dotnet) {
   const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
-  const toolchain = { ...selectToolchain(table, await sdkVersionIn(dotnet, source)), sourceHash: await sourceHash(source) };
+  const toolchain = { ...selectToolchain(table, dotnet.sdkVersion), sourceHash: await sourceHash(source) };
   const properties = ["-p:HelperFramework=" + toolchain.framework];
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(path2.join(artifacts, "global.json"), JSON.stringify({ sdk: { version: dotnet.sdkVersion, rollForward: "disable" } }));
   const publish = (project, dest, extra = []) => run(dotnet.exe, [
     "publish",
-    project,
+    path2.join(source, project),
     "-c",
     "Release",
     "--artifacts-path",
@@ -6192,7 +6190,7 @@ async function buildHelpers(source, output, artifacts, dotnet) {
     dest,
     ...properties,
     ...extra
-  ], { cwd: source, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_NOLOGO: "1" }) });
+  ], { cwd: artifacts, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_NOLOGO: "1" }) });
   try {
     await publish(
       "Orca.Roslyn.fsproj",
@@ -6245,15 +6243,14 @@ async function pruneHelpers(parent, keep, now = Date.now()) {
 }
 async function prebuilt(source, dotnet) {
   const toolchain = await readToolchain(source);
-  const sdkMajor = Number((await sdkVersionIn(dotnet, source)).split(".")[0]);
-  if (toolchain.sdkMajor !== sdkMajor)
-    throw Error("These C# helpers were built for .NET " + toolchain.sdkMajor + ", but " + dotnet.exe + " uses .NET " + sdkMajor + ". Rebuild C# for Orca with npm run build for .NET " + sdkMajor + ".");
+  if (toolchain.sdkMajor !== dotnet.sdkMajor)
+    throw Error("These C# helpers were built for .NET " + toolchain.sdkMajor + ", but " + dotnet.exe + " uses .NET SDK " + dotnet.sdkVersion + " here. Rebuild C# for Orca with npm run build for .NET " + dotnet.sdkMajor + ".");
   return { dir: source, toolchain };
 }
 async function prepare(source, dotnet, parent) {
   if (existsSync2(path2.join(source, "Orca.Roslyn.dll"))) return prebuilt(source, dotnet);
   const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
-  const toolchain = selectToolchain(table, await sdkVersionIn(dotnet, source));
+  const toolchain = selectToolchain(table, dotnet.sdkVersion);
   const name = (await sourceHash(source)).slice(0, 12) + "-net" + toolchain.sdkMajor;
   const dest = path2.join(parent, name);
   if (existsSync2(path2.join(dest, "Orca.Roslyn.dll"))) {
@@ -6280,12 +6277,12 @@ async function prepare(source, dotnet, parent) {
 var pending = /* @__PURE__ */ new Map();
 var expected = /* @__PURE__ */ new Map();
 function expectedToolchain(source, dotnet) {
-  const key = JSON.stringify([source, dotnet.exe]);
+  const key = JSON.stringify([source, dotnet.exe, dotnet.sdkMajor]);
   if (!expected.has(key)) {
     expected.set(key, (async () => {
       if (existsSync2(path2.join(source, "Orca.Roslyn.dll"))) return readToolchain(source);
       const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
-      return selectToolchain(table, await sdkVersionIn(dotnet, source));
+      return selectToolchain(table, dotnet.sdkVersion);
     })().catch((error) => {
       expected.delete(key);
       throw error;
@@ -6298,7 +6295,7 @@ function forgetHelpers() {
   expected.clear();
 }
 function helperDirectory(source, dotnet, parent = cacheRoot()) {
-  const key = JSON.stringify([source, dotnet.exe, parent]);
+  const key = JSON.stringify([source, dotnet.exe, dotnet.sdkMajor, parent]);
   if (!pending.has(key)) {
     pending.set(key, prepare(source, dotnet, parent).catch((error) => {
       pending.delete(key);

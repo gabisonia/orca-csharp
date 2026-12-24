@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { selectToolchain } from '../src/worker/toolchain.mjs'
-import { pruneHelpers, sourceHash, summarizeBuildOutput } from '../src/worker/helpers.mjs'
+import { expectedToolchain, forgetHelpers, pruneHelpers, sourceHash, summarizeBuildOutput } from '../src/worker/helpers.mjs'
 import { dotnetCandidates, dotnetEnvironment, dotnetFor, forgetDotnet } from '../src/worker/dotnet.mjs'
 
 const table = JSON.parse(await readFile(new URL('../server/toolchains.json', import.meta.url), 'utf8'))
@@ -32,6 +32,16 @@ test('a newer SDK reuses the newest language server and builds helpers for itsel
 test('an SDK older than every toolchain is rejected with the minimum version', () => {
   assert.throws(() => selectToolchain(table, '9.0.300'), /needs the \.NET 10 SDK or later\. Found 9\.0\.300/)
   assert.throws(() => selectToolchain(table, 'not a version'), /Unrecognized \.NET SDK version/)
+})
+
+test('the toolchain follows the SDK the target folder resolved, not the newest SDK in the install', async t => {
+  t.after(forgetHelpers)
+  const source = new URL('../server/', import.meta.url).pathname
+  const install = { exe: '/opt/sdk/dotnet', env: () => ({}) }
+  const pinned = await expectedToolchain(source, { ...install, sdkVersion: '10.0.100', sdkMajor: 10 })
+  const newest = await expectedToolchain(source, { ...install, sdkVersion: '11.0.100', sdkMajor: 11 })
+  assert.deepEqual([pinned.framework, pinned.csharpLs], ['net10.0', '0.28.0'])
+  assert.deepEqual([newest.framework, newest.csharpLs], ['net11.0', '0.30.0'])
 })
 
 test('helper build failures keep the compiler errors and drop the rest of the log', () => {
