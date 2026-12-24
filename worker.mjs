@@ -1894,7 +1894,7 @@ var require_connection = __commonJS({
     };
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.ConnectionOptions = exports.MessageStrategy = exports.CancellationStrategy = exports.CancellationSenderStrategy = exports.CancellationReceiverStrategy = exports.RequestCancellationReceiverStrategy = exports.IdCancellationReceiverStrategy = exports.ConnectionStrategy = exports.ConnectionError = exports.ConnectionErrors = exports.LogTraceNotification = exports.SetTraceNotification = exports.TraceFormat = exports.TraceValues = exports.TraceValue = exports.Trace = exports.NullLogger = exports.ProgressType = exports.ProgressToken = void 0;
-    exports.createMessageConnection = createMessageConnection2;
+    exports.createMessageConnection = createMessageConnection3;
     var ral_1 = __importDefault(require_ral());
     var Is = __importStar(require_is());
     var messages_1 = require_messages();
@@ -2123,7 +2123,7 @@ var require_connection = __commonJS({
       ConnectionState2[ConnectionState2["Closed"] = 3] = "Closed";
       ConnectionState2[ConnectionState2["Disposed"] = 4] = "Disposed";
     })(ConnectionState || (ConnectionState = {}));
-    function createMessageConnection2(messageReader, messageWriter, _logger, options) {
+    function createMessageConnection3(messageReader, messageWriter, _logger, options) {
       const logger = _logger !== void 0 ? _logger : exports.NullLogger;
       let sequenceNumber = 0;
       let notificationSequenceNumber = 0;
@@ -3445,10 +3445,10 @@ var require_main = __commonJS({
     exports.createServerPipeTransport = createServerPipeTransport;
     exports.createClientSocketTransport = createClientSocketTransport;
     exports.createServerSocketTransport = createServerSocketTransport;
-    exports.createMessageConnection = createMessageConnection2;
+    exports.createMessageConnection = createMessageConnection3;
     var ril_1 = __importDefault(require_ril());
     ril_1.default.install();
-    var path17 = __importStar(__require("path"));
+    var path18 = __importStar(__require("path"));
     var os6 = __importStar(__require("os"));
     var fs = __importStar(__require("fs"));
     var crypto_1 = __require("crypto");
@@ -3550,13 +3550,13 @@ var require_main = __commonJS({
       }
     };
     exports.PortMessageWriter = PortMessageWriter;
-    var SocketMessageReader = class extends api_1.ReadableStreamMessageReader {
+    var SocketMessageReader2 = class extends api_1.ReadableStreamMessageReader {
       constructor(socket, encoding = "utf-8") {
         super((0, ril_1.default)().stream.asReadableStream(socket), encoding);
       }
     };
-    exports.SocketMessageReader = SocketMessageReader;
-    var SocketMessageWriter = class extends api_1.WriteableStreamMessageWriter {
+    exports.SocketMessageReader = SocketMessageReader2;
+    var SocketMessageWriter2 = class extends api_1.WriteableStreamMessageWriter {
       socket;
       constructor(socket, options) {
         super((0, ril_1.default)().stream.asWritableStream(socket), options);
@@ -3567,7 +3567,7 @@ var require_main = __commonJS({
         this.socket.destroy();
       }
     };
-    exports.SocketMessageWriter = SocketMessageWriter;
+    exports.SocketMessageWriter = SocketMessageWriter2;
     var StreamMessageReader3 = class extends api_1.ReadableStreamMessageReader {
       constructor(readable, encoding) {
         super((0, ril_1.default)().stream.asReadableStream(readable), encoding);
@@ -3600,7 +3600,7 @@ var require_main = __commonJS({
         throw new Error(`Unable to generate a random pipe name with ${randomLength} characters.`);
       }
       const randomSuffix = (0, crypto_1.randomBytes)(Math.floor(randomLength / 2)).toString("hex");
-      return path17.join(tmpDir, `lsp-${randomSuffix}.sock`);
+      return path18.join(tmpDir, `lsp-${randomSuffix}.sock`);
     }
     function createClientPipeTransport(pipeName, encoding = "utf-8") {
       let connectResolve;
@@ -3611,8 +3611,8 @@ var require_main = __commonJS({
         const server = (0, net_1.createServer)((socket) => {
           server.close();
           connectResolve([
-            new SocketMessageReader(socket, encoding),
-            new SocketMessageWriter(socket, encoding)
+            new SocketMessageReader2(socket, encoding),
+            new SocketMessageWriter2(socket, encoding)
           ]);
         });
         server.on("error", reject);
@@ -3632,8 +3632,8 @@ var require_main = __commonJS({
     function createServerPipeTransport(pipeName, encoding = "utf-8") {
       const socket = (0, net_1.createConnection)(pipeName);
       return [
-        new SocketMessageReader(socket, encoding),
-        new SocketMessageWriter(socket, encoding)
+        new SocketMessageReader2(socket, encoding),
+        new SocketMessageWriter2(socket, encoding)
       ];
     }
     function createClientSocketTransport(port, encoding = "utf-8") {
@@ -3645,8 +3645,8 @@ var require_main = __commonJS({
         const server = (0, net_1.createServer)((socket) => {
           server.close();
           connectResolve([
-            new SocketMessageReader(socket, encoding),
-            new SocketMessageWriter(socket, encoding)
+            new SocketMessageReader2(socket, encoding),
+            new SocketMessageWriter2(socket, encoding)
           ]);
         });
         server.on("error", reject);
@@ -3673,8 +3673,8 @@ var require_main = __commonJS({
     function createServerSocketTransport(port, encoding = "utf-8") {
       const socket = (0, net_1.createConnection)(port, "127.0.0.1");
       return [
-        new SocketMessageReader(socket, encoding),
-        new SocketMessageWriter(socket, encoding)
+        new SocketMessageReader2(socket, encoding),
+        new SocketMessageWriter2(socket, encoding)
       ];
     }
     function isReadableStream(value) {
@@ -3685,7 +3685,7 @@ var require_main = __commonJS({
       const candidate = value;
       return candidate.write !== void 0 && candidate.addListener !== void 0;
     }
-    function createMessageConnection2(input, output, logger, options) {
+    function createMessageConnection3(input, output, logger, options) {
       if (!logger) {
         logger = api_1.NullLogger;
       }
@@ -5608,9 +5608,9 @@ var require_saxes = __commonJS({
 });
 
 // src/worker/main.mjs
-import path16 from "node:path";
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFile as readFile7, realpath as realpath3, stat as stat4 } from "node:fs/promises";
+import path17 from "node:path";
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { readFile as readFile7, realpath as realpath3, stat as stat5 } from "node:fs/promises";
 import { fileURLToPath as fileURLToPath2, pathToFileURL as pathToFileURL2 } from "node:url";
 
 // src/worker/workspace.mjs
@@ -6342,7 +6342,7 @@ async function indexWorkspace(root, includeSources = true) {
 async function candidates(root, index, input, suggested = []) {
   const query = String(input.query || "").toLowerCase();
   const paths = [.../* @__PURE__ */ new Set([...suggested, ...index.files])].filter((rel) => rel.toLowerCase().includes(query));
-  if (!input.hash) return paths.slice(0, 100).map((path17) => ({ path: path17, matches: false }));
+  if (!input.hash) return paths.slice(0, 100).map((path18) => ({ path: path18, matches: false }));
   async function check(rel) {
     index.sizes ??= /* @__PURE__ */ new Map();
     if (!index.sizes.has(rel))
@@ -8166,10 +8166,10 @@ function managedDebugging({ register, workspace, tabs, binding, indexFor, openFi
 }
 
 // src/worker/tasks.mjs
-import path13 from "node:path";
+import path14 from "node:path";
 import os5 from "node:os";
-import { mkdtempSync } from "node:fs";
-import { rm as rm4 } from "node:fs/promises";
+import { existsSync as existsSync5, mkdtempSync } from "node:fs";
+import { rm as rm4, stat as stat3 } from "node:fs/promises";
 
 // src/worker/coverage.mjs
 var import_saxes = __toESM(require_saxes(), 1);
@@ -8283,8 +8283,20 @@ async function testResults(directory) {
 
 // src/worker/tasks.mjs
 import { createInterface as createInterface2 } from "node:readline";
-import { spawn as spawn3 } from "node:child_process";
+import { spawn as spawn5 } from "node:child_process";
+import { randomUUID as randomUUID2 } from "node:crypto";
+
+// src/worker/testing-platform.mjs
+var import_node2 = __toESM(require_main(), 1);
+import net from "node:net";
+import path13 from "node:path";
+import { existsSync as existsSync4 } from "node:fs";
+import { spawn as spawn4 } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+
+// src/worker/process-tree.mjs
+import { spawn as spawn3 } from "node:child_process";
 function terminate(child) {
   if (!child?.pid) return;
   if (process.platform === "win32") {
@@ -8311,6 +8323,177 @@ function terminate(child) {
     timer.unref();
   }
 }
+
+// src/worker/testing-platform.mjs
+var outcomes = { passed: "Passed", failed: "Failed", skipped: "Skipped", "timed-out": "Timeout", error: "Error", canceled: "Aborted" };
+function readableType(name) {
+  let previous;
+  do {
+    previous = name;
+    name = name.replace(/<[^<>]*>/g, "");
+  } while (name !== previous);
+  return name.replace(/\+/g, ".").replace(/`\d+/g, "");
+}
+function testingPlatformName(node) {
+  const display = node["display-name"], type = node["location.type"];
+  if (!type) return display;
+  const readable = readableType(type);
+  const prefix = [type + ".", readable + "."].find((start) => display.startsWith(start));
+  return readable + "." + (prefix ? display.slice(prefix.length) : display);
+}
+function testingPlatformRow(node) {
+  const state = node["execution-state"];
+  const detail = [...new Set([
+    node["error.message"],
+    node["assert.expected"] && "Expected: " + node["assert.expected"],
+    node["assert.actual"] && "Actual: " + node["assert.actual"],
+    node["error.stacktrace"],
+    node.standardOutput,
+    node.standardError
+  ].filter(Boolean))].join("\n").slice(0, 4e3);
+  const file = node["location.file"], line = node["location.line-start"];
+  return {
+    name: testingPlatformName(node),
+    ...outcomes[state] ? { outcome: outcomes[state] } : {},
+    detail,
+    ...file && Number.isSafeInteger(line) ? { location: { file, line: line - 1 } } : {}
+  };
+}
+function selectTestingPlatformNodes(nodes, names) {
+  const wanted = names.map(readableType);
+  return nodes.filter((node) => {
+    const type = node["location.type"] && readableType(node["location.type"]);
+    const method = (node["location.method"] || "").split("(")[0];
+    const qualified = type && method ? type + "." + method : testingPlatformName(node).split("(")[0].trim();
+    return wanted.some((name) => qualified === name || type === name || qualified.startsWith(name + "."));
+  });
+}
+function coverageArguments(targetPath, directory) {
+  const output = path13.dirname(targetPath);
+  if (existsSync4(path13.join(output, "coverlet.MTP.dll")))
+    return ["--coverlet", "--coverlet-output-format", "cobertura", "--results-directory", directory];
+  if (existsSync4(path13.join(output, "Microsoft.Testing.Extensions.CodeCoverage.dll")))
+    return ["--coverage", "--coverage-output-format", "cobertura", "--coverage-output", "coverage.cobertura.xml", "--results-directory", directory];
+  throw Error("Add Microsoft.Testing.Extensions.CodeCoverage or coverlet.MTP to the test project to collect coverage.");
+}
+function listen() {
+  const server = net.createServer();
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+var wait = (ms) => delay(ms, void 0, { ref: false });
+async function runTestingPlatform({ dotnet, targetPath, method, tests, args = [], output, started, attached, timeout = 6e4 }) {
+  const server = await listen();
+  const nodes = /* @__PURE__ */ new Map(), connections = [], sockets = [];
+  const runId = randomUUID();
+  let child, finish, choose2;
+  const finished = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const host = new Promise((resolve, reject) => {
+    choose2 = { resolve, reject };
+  });
+  server.on("connection", async (socket) => {
+    sockets.push(socket);
+    const connection = (0, import_node2.createMessageConnection)(new import_node2.SocketMessageReader(socket, "utf-8"), new import_node2.SocketMessageWriter(socket, "utf-8"));
+    connections.push(connection);
+    connection.onNotification("testing/testUpdates/tests", ({ changes, runId: id }) => {
+      if (id !== runId) return;
+      if (!changes) return finish();
+      for (const { node } of changes) {
+        const state = node?.["execution-state"];
+        if (node?.["node-type"] !== "action" || state === "in-progress" || node["retry.is-superseded"]) continue;
+        nodes.set(node.uid, node);
+      }
+    });
+    connection.onNotification("client/log", ({ message }) => output(message + "\n"));
+    connection.onNotification("client/showMessage", ({ message }) => output(message + "\n"));
+    connection.onNotification(() => {
+    });
+    connection.onRequest(() => null);
+    connection.listen();
+    try {
+      const reply = await connection.sendRequest("initialize", {
+        processId: process.pid,
+        clientInfo: { name: "C# for Orca", version: "1.0.0" },
+        capabilities: { testing: { debuggerProvider: false } }
+      });
+      if (!reply?.capabilities?.testing?.multipleConnectionProvider) choose2.resolve({ connection, pid: reply?.processId });
+    } catch (error) {
+      choose2.reject(error);
+    }
+  });
+  try {
+    child = spawn4(dotnet.exe, [
+      "exec",
+      targetPath,
+      "--server",
+      "jsonrpc",
+      "--client-host",
+      "127.0.0.1",
+      "--client-port",
+      String(server.address().port),
+      "--no-banner",
+      ...args
+    ], {
+      cwd: path13.dirname(targetPath),
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      detached: process.platform !== "win32",
+      env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US" })
+    });
+    started(child);
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", output);
+    const exited = new Promise((resolve) => {
+      child.once("error", (error) => {
+        output(error.message + "\n");
+        resolve();
+      });
+      child.once("close", resolve);
+    });
+    const stopped = (message) => exited.then(() => {
+      throw Error(message);
+    });
+    const { connection, pid } = await Promise.race([
+      host,
+      stopped("The test application stopped before it connected."),
+      wait(timeout).then(() => {
+        throw Error("The test application did not connect to Test Explorer.");
+      })
+    ]);
+    await attached?.(Number.isSafeInteger(pid) ? pid : child.pid);
+    await Promise.race([
+      connection.sendRequest(method, { runId, ...tests ? { tests } : {} }),
+      stopped("The test application stopped during the request.")
+    ]);
+    await Promise.race([finished, wait(5e3)]);
+    await connection.sendNotification("exit", {});
+    await Promise.race([exited, wait(3e4)]);
+    return [...nodes.values()];
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) terminate(child);
+    for (const connection of connections) connection.dispose();
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  }
+}
+
+// src/worker/tasks.mjs
+var testPackages = /* @__PURE__ */ new Set([
+  "microsoft.net.test.sdk",
+  "mstest",
+  "mstest.testadapter",
+  "xunit.v3",
+  "xunit.v3.mtp-v1",
+  "xunit.v3.mtp-v2",
+  "nunit3testadapter",
+  "tunit",
+  "tunit.engine",
+  "microsoft.testing.platform"
+]);
+var enabled = (value) => value?.toLowerCase() === "true";
 async function testHostChild(pid, runner) {
   const visited = /* @__PURE__ */ new Set();
   let current = pid;
@@ -8330,7 +8513,135 @@ async function testHostChild(pid, runner) {
 function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore, attachTest, binding, coverageChanged = () => {
 }, startups = /* @__PURE__ */ new Map() }) {
   const runs = /* @__PURE__ */ new Map();
-  const discoveries = /* @__PURE__ */ new Map(), failures = /* @__PURE__ */ new Map(), coverage = /* @__PURE__ */ new Map();
+  const discoveries = /* @__PURE__ */ new Map(), failures = /* @__PURE__ */ new Map(), coverage = /* @__PURE__ */ new Map(), platformNodes = /* @__PURE__ */ new Map(), platformTargets = /* @__PURE__ */ new Map();
+  function recordResults(ws, target, key, rows) {
+    const known = discoveries.get(key) || /* @__PURE__ */ new Set();
+    for (const row of rows) {
+      known.add(row.name);
+      const failureKey = JSON.stringify([ws.id, target, row.name]);
+      const source = row.detail.match(/ in ([^\n]+):line (\d+)/);
+      const location = source ? { file: source[1], line: Number(source[2]) - 1 } : ["Failed", "Error", "Timeout"].includes(row.outcome) ? row.location : null;
+      delete row.location;
+      if (location) failures.set(failureKey, { rel: path14.relative(ws.root, location.file), line: location.line });
+      else failures.delete(failureKey);
+      row.located = !!location;
+    }
+    discoveries.set(key, known);
+  }
+  function capture(run2, dotnet, folder, args, append, { echo = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let stdout = "";
+      const child = run2.child = spawn5(dotnet.exe, args, {
+        cwd: folder,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        detached: process.platform !== "win32",
+        env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_NOLOGO: "1" })
+      });
+      child.stdout.setEncoding("utf8").on("data", (chunk) => {
+        stdout += chunk;
+        if (echo) append(chunk);
+      });
+      child.stderr.setEncoding("utf8").on("data", append);
+      child.once("error", reject);
+      child.once("close", (status) => {
+        if (status === 0) return resolve(stdout);
+        if (!echo) append(stdout);
+        reject(Error("dotnet " + args[0] + " failed."));
+      });
+    });
+  }
+  async function stamp(...files) {
+    return (await Promise.all(files.map((file) => file ? stat3(file).then((info) => info.mtimeMs, () => 0) : 0))).join(":");
+  }
+  async function testingPlatformTarget(run2, dotnet, file, folder, append) {
+    const cached = platformTargets.get(file);
+    if (cached && cached.stamp === await stamp(file, cached.assets)) return cached.targetPath;
+    const query = async (framework2) => JSON.parse(await capture(run2, dotnet, folder, [
+      "msbuild",
+      file,
+      "-nologo",
+      "-getProperty:IsTestingPlatformApplication,TargetPath,ProjectAssetsFile,TargetFrameworks",
+      ...framework2 ? ["-property:TargetFramework=" + framework2] : []
+    ], append)).Properties;
+    let properties = await query();
+    const framework = properties.TargetFrameworks.split(";").map((name) => name.trim()).find(Boolean);
+    if (framework) properties = await query(framework);
+    if (!enabled(properties.IsTestingPlatformApplication) && !existsSync5(properties.ProjectAssetsFile)) {
+      await capture(run2, dotnet, folder, ["restore", file], append, { echo: true });
+      properties = await query(framework);
+    }
+    const targetPath = enabled(properties.IsTestingPlatformApplication) ? properties.TargetPath : null;
+    platformTargets.set(file, { targetPath, assets: properties.ProjectAssetsFile, stamp: await stamp(file, properties.ProjectAssetsFile) });
+    return targetPath;
+  }
+  async function runTestingPlatformTask({ ws, run: run2, target, file, folder, dotnet, key, test, methods: methods2, append, startCli }) {
+    const { action, token } = run2;
+    let directory, code = 1;
+    try {
+      const targetPath = await testingPlatformTarget(run2, dotnet, file, folder, append);
+      if (run2.cancelled) return;
+      if (!targetPath) {
+        startCli();
+        run2.cli = true;
+        return;
+      }
+      await capture(run2, dotnet, folder, ["build", file, "--nologo"], append, { echo: true });
+      if (run2.cancelled) return;
+      const common = { dotnet, targetPath, output: append, started: (child) => {
+        run2.child = child;
+        if (run2.cancelled) terminate(child);
+      } };
+      let tests;
+      if (methods2) tests = selectTestingPlatformNodes(await runTestingPlatform({ ...common, method: "testing/discoverTests" }), methods2);
+      else if (test) tests = [platformNodes.get(key)?.get(test)].filter(Boolean);
+      if (tests && !tests.length) throw Error("No matching test ran.");
+      if (run2.cancelled) return;
+      const args = action === "coverage" ? coverageArguments(targetPath, directory = mkdtempSync(path14.join(os5.tmpdir(), "orca-mtp-"))) : [];
+      const attached = action === "debugTest" ? async (pid) => {
+        const stop = await attachTest(ws, target, pid);
+        if (run2.cancelled) await stop();
+        else run2.stopDebugger = stop;
+      } : void 0;
+      const nodes = await runTestingPlatform({
+        ...common,
+        args,
+        attached,
+        tests,
+        method: action === "discover" ? "testing/discoverTests" : "testing/runTests"
+      });
+      const known = platformNodes.get(key) || /* @__PURE__ */ new Map();
+      for (const node of nodes) {
+        const identity = Object.fromEntries(Object.entries(node).filter(([name]) => ["uid", "display-name", "node-type"].includes(name) || name.startsWith("location.")));
+        known.set(testingPlatformRow(node).name, { ...identity, "execution-state": "discovered" });
+      }
+      platformNodes.set(key, known);
+      if (action === "discover") {
+        run2.tests = nodes.map((node) => ({ name: testingPlatformRow(node).name })).sort((a, b) => a.name.localeCompare(b.name));
+        discoveries.set(key, new Set(run2.tests.map((row) => row.name)));
+        code = 0;
+        return;
+      }
+      run2.tests = nodes.map(testingPlatformRow);
+      recordResults(ws, target, key, run2.tests);
+      if ((test || methods2) && !run2.tests.length) throw Error("No matching test ran.");
+      if (action === "coverage" && !run2.cancelled) {
+        const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects);
+        if (coverage.get(ws.id)?.token === token && !run2.cancelled) {
+          coverage.set(ws.id, { token, files });
+          coverageChanged(ws);
+        }
+      }
+      code = run2.tests.some((row) => ["Failed", "Error", "Timeout", "Aborted"].includes(row.outcome)) ? 1 : 0;
+    } catch (error) {
+      if (!run2.cancelled) append("\n" + error.message);
+    } finally {
+      if (directory) await rm4(directory, { recursive: true, force: true }).catch((error) => append(error.message));
+      if (run2.cli) return;
+      await run2.stopDebugger?.();
+      run2.state = run2.cancelled ? "cancelled" : code === 0 ? "passed" : "failed";
+    }
+  }
   register("launchProfiles", async ({ workspaceId, target }) => {
     const ws = await workspace();
     if (ws.id !== workspaceId || !(await indexFor(ws).read()).projects.includes(target)) throw Error("Select a workspace project.");
@@ -8343,9 +8654,15 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
     for (let i = 0; i < projects.length; i += 4) {
       await Promise.all(projects.slice(i, i + 4).map(async (project) => {
         const file = await resolveFile(ws.root, project, /\.csproj$/i);
-        const { stdout } = await runDotnet(path13.dirname(file), ["msbuild", file, "-nologo", "-getProperty:IsTestProject", "-getItem:PackageReference"], { signal });
-        const result = JSON.parse(stdout);
-        if (result.Properties.IsTestProject?.toLowerCase() === "true" || result.Items.PackageReference.some((p) => p.Identity.toLowerCase() === "microsoft.net.test.sdk")) tests.push(project);
+        const { stdout } = await runDotnet(path14.dirname(file), [
+          "msbuild",
+          file,
+          "-nologo",
+          "-getProperty:IsTestProject,IsTestingPlatformApplication,UsingMSTestSdk",
+          "-getItem:PackageReference"
+        ], { signal });
+        const { Properties: properties, Items: items } = JSON.parse(stdout);
+        if (enabled(properties.IsTestProject) || enabled(properties.IsTestingPlatformApplication) || enabled(properties.UsingMSTestSdk) || items.PackageReference.some((p) => testPackages.has(p.Identity.toLowerCase()))) tests.push(project);
       }));
     }
     return { workspaceId: ws.id, projects: tests.sort() };
@@ -8374,125 +8691,126 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
       if (profile && !Object.hasOwn(profiles, profile)) throw Error("Select an available launch profile.");
       startups.set(ws.id, { target, profile });
     }
-    const folder = path13.dirname(file);
+    const folder = path14.dirname(file);
     const dotnet = await dotnetFor(folder);
     if (runs.get(id)?.state === "running") throw Error("A command is already running.");
-    const args = action === "run" ? ["run", "--project", file, ...profile ? ["--launch-profile", profile] : ["--no-launch-profile"]] : action === "watch" ? ["watch", "--project", file, "--non-interactive", "build"] : [testing ? "test" : action === "rebuild" ? "build" : action, file, "--nologo"];
-    if (action === "rebuild") args.push("-t:Rebuild");
-    if (action === "discover") args.push("--list-tests");
-    let directory;
-    if (["test", "debugTest", "coverage"].includes(action)) {
-      directory = mkdtempSync(path13.join(os5.tmpdir(), "orca-vstest-"));
-      args.push("--logger", "trx", "--results-directory", directory);
-      if (action === "coverage") args.push("--collect", "XPlat Code Coverage;Format=cobertura");
-      if (methods2) {
-        const filters = methods2.map((method) => "FullyQualifiedName=" + method.replace(/[\\()&|=!~]/g, (c) => "\\" + c));
-        args.push("--filter", filters.map((f) => "(" + f + ")").join("|"));
-      } else if (test) {
-        const exact = test.replace(/[\\()&|=!~]/g, (c) => "\\" + c);
-        args.push("--filter", "(FullyQualifiedName=" + exact + ")|(DisplayName=" + exact + ")|(Name=" + exact + ")");
-      }
-    }
-    const token = randomUUID();
+    const token = randomUUID2();
     const run2 = { token, target, action, workspaceId, state: "running", output: "", errors: [], tests: [] };
     runs.set(id, run2);
     if (action === "coverage") {
       coverage.set(ws.id, { token, files: /* @__PURE__ */ new Map() });
       coverageChanged(ws);
     }
-    const child = run2.child = spawn3(dotnet.exe, args, {
-      cwd: folder,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      detached: process.platform !== "win32",
-      env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_WATCH_SUPPRESS_EMOJIS: "1", ...action === "debugTest" ? { VSTEST_HOST_DEBUG: "1" } : {} })
-    });
-    if (action === "restore") onRestoreStart(ws);
-    const seen = /* @__PURE__ */ new Set();
-    let listing = false;
-    function parseLine(line) {
-      if (action === "debugTest" && !run2.attaching) {
-        const match2 = line.match(/^Process Id:\s*(\d+),\s*Name:/i);
-        if (match2) {
-          run2.attaching = true;
-          testHostChild(Number(match2[1]), child.pid).then((pid) => {
-            if (run2.cancelled) throw Error("Test cancelled.");
-            return attachTest(ws, target, pid);
-          }).then((stop) => {
-            if (run2.cancelled || run2.state !== "running") void stop();
-            else run2.stopDebugger = stop;
-          }).catch((error) => {
-            append("\n" + error.message);
-            terminate(child);
-          });
-        }
-      }
-      if (action === "discover") {
-        if (/^The following Tests are available:/i.test(line.trim())) listing = true;
-        else if (listing && /^    \S/.test(line)) seen.add(line.trim());
-        else if (line.trim()) listing = false;
-        return;
-      }
-      if (!["build", "rebuild", "watch", "clean"].includes(action)) return;
-      const match = line.match(/^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\)\s*:\s*(error|warning)\s+([\w-]+)\s*:\s*(.*?)(?:\s+\[[^\]]+\])?$/i);
-      if (!match) return;
-      const [, file2, row, column, severity, code, message] = match;
-      const rel = path13.relative(ws.root, path13.resolve(folder, file2));
-      if (path13.isAbsolute(rel) || rel.startsWith(".." + path13.sep) || !/\.csx?$/i.test(rel)) return;
-      const label = rel + "(" + row + "," + column + ") \xB7 " + severity + " " + code + " \xB7 " + message;
-      if (seen.has(label)) return;
-      seen.add(label);
-      run2.errors.push({ label, rel, position: { line: Number(row) - 1, character: Number(column) - 1 } });
-    }
     const append = (chunk) => {
       run2.output = (run2.output + chunk).slice(-2e4);
     };
-    for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding("utf8");
-      stream.on("data", append);
-      createInterface2({ input: stream, crlfDelay: Infinity }).on("line", parseLine);
-    }
-    child.on("error", (e) => append(e.message));
-    child.once("close", async (code) => {
-      try {
-        if (directory) {
-          run2.tests = await testResults(directory);
-          if (action === "coverage" && !run2.cancelled) {
-            const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects);
-            if (coverage.get(ws.id)?.token === token && !run2.cancelled) {
-              coverage.set(ws.id, { token, files });
-              coverageChanged(ws);
+    if (testing && /\.csproj$/i.test(file))
+      void runTestingPlatformTask({ ws, run: run2, target, file, folder, dotnet, key, test, methods: methods2, append, startCli });
+    else startCli();
+    return { token };
+    function startCli() {
+      if (run2.cancelled) {
+        run2.state = "cancelled";
+        return;
+      }
+      const args = action === "run" ? ["run", "--project", file, ...profile ? ["--launch-profile", profile] : ["--no-launch-profile"]] : action === "watch" ? ["watch", "--project", file, "--non-interactive", "build"] : [testing ? "test" : action === "rebuild" ? "build" : action, file, "--nologo"];
+      if (action === "rebuild") args.push("-t:Rebuild");
+      if (action === "discover") args.push("--list-tests");
+      let directory;
+      if (["test", "debugTest", "coverage"].includes(action)) {
+        directory = mkdtempSync(path14.join(os5.tmpdir(), "orca-vstest-"));
+        args.push("--logger", "trx", "--results-directory", directory);
+        if (action === "coverage") args.push("--collect", "XPlat Code Coverage;Format=cobertura");
+        if (methods2) {
+          const filters = methods2.map((method) => "FullyQualifiedName=" + method.replace(/[\\()&|=!~]/g, (c) => "\\" + c));
+          args.push("--filter", filters.map((f) => "(" + f + ")").join("|"));
+        } else if (test) {
+          const exact = test.replace(/[\\()&|=!~]/g, (c) => "\\" + c);
+          args.push("--filter", "(FullyQualifiedName=" + exact + ")|(DisplayName=" + exact + ")|(Name=" + exact + ")");
+        }
+      }
+      const child = run2.child = spawn5(dotnet.exe, args, {
+        cwd: folder,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        detached: process.platform !== "win32",
+        env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: "en-US", DOTNET_WATCH_SUPPRESS_EMOJIS: "1", ...action === "debugTest" ? { VSTEST_HOST_DEBUG: "1" } : {} })
+      });
+      if (action === "restore") onRestoreStart(ws);
+      const seen = /* @__PURE__ */ new Set();
+      let listing = false;
+      function parseLine(line) {
+        if (action === "debugTest" && !run2.attaching) {
+          const match2 = line.match(/^Process Id:\s*(\d+),\s*Name:/i);
+          if (match2) {
+            run2.attaching = true;
+            testHostChild(Number(match2[1]), child.pid).then((pid) => {
+              if (run2.cancelled) throw Error("Test cancelled.");
+              return attachTest(ws, target, pid);
+            }).then((stop) => {
+              if (run2.cancelled || run2.state !== "running") void stop();
+              else run2.stopDebugger = stop;
+            }).catch((error) => {
+              append("\n" + error.message);
+              terminate(child);
+            });
+          }
+        }
+        if (action === "discover") {
+          if (/^The following Tests are available:/i.test(line.trim())) listing = true;
+          else if (listing && /^    \S/.test(line)) seen.add(line.trim());
+          else if (line.trim()) listing = false;
+          return;
+        }
+        if (!["build", "rebuild", "watch", "clean"].includes(action)) return;
+        const match = line.match(/^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\)\s*:\s*(error|warning)\s+([\w-]+)\s*:\s*(.*?)(?:\s+\[[^\]]+\])?$/i);
+        if (!match) return;
+        const [, file2, row, column, severity, code, message] = match;
+        const rel = path14.relative(ws.root, path14.resolve(folder, file2));
+        if (path14.isAbsolute(rel) || rel.startsWith(".." + path14.sep) || !/\.csx?$/i.test(rel)) return;
+        const label = rel + "(" + row + "," + column + ") \xB7 " + severity + " " + code + " \xB7 " + message;
+        if (seen.has(label)) return;
+        seen.add(label);
+        run2.errors.push({ label, rel, position: { line: Number(row) - 1, character: Number(column) - 1 } });
+      }
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.setEncoding("utf8");
+        stream.on("data", append);
+        createInterface2({ input: stream, crlfDelay: Infinity }).on("line", parseLine);
+      }
+      child.on("error", (e) => append(e.message));
+      child.once("close", async (code) => {
+        try {
+          if (directory) {
+            run2.tests = await testResults(directory);
+            if (action === "coverage" && !run2.cancelled) {
+              const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects);
+              if (coverage.get(ws.id)?.token === token && !run2.cancelled) {
+                coverage.set(ws.id, { token, files });
+                coverageChanged(ws);
+              }
+            }
+            recordResults(ws, target, key, run2.tests);
+            if ((test || methods2) && !run2.cancelled && !run2.tests.length) {
+              append("No matching test ran.");
+              code = 1;
             }
           }
-          const known = discoveries.get(key) || /* @__PURE__ */ new Set();
-          for (const result of run2.tests) {
-            known.add(result.name);
-            const failureKey = JSON.stringify([ws.id, target, result.name]);
-            const source = result.detail.match(/ in ([^\n]+):line (\d+)/);
-            if (source) failures.set(failureKey, { rel: path13.relative(ws.root, source[1]), line: Number(source[2]) - 1 });
-            else failures.delete(failureKey);
+          if (action === "discover" && code === 0 && !run2.cancelled) {
+            discoveries.set(key, seen);
+            run2.tests = [...seen].sort().map((name) => ({ name }));
           }
-          discoveries.set(key, known);
-          if ((test || methods2) && !run2.cancelled && !run2.tests.length) {
-            append("No matching test ran.");
-            code = 1;
-          }
+        } catch (e) {
+          append(e.message);
+          code = 1;
+        } finally {
+          if (directory) await rm4(directory, { recursive: true, force: true }).catch((e) => append(e.message));
         }
-        if (action === "discover" && code === 0 && !run2.cancelled) {
-          discoveries.set(key, seen);
-          run2.tests = [...seen].sort().map((name) => ({ name }));
-        }
-      } catch (e) {
-        append(e.message);
-        code = 1;
-      } finally {
-        if (directory) await rm4(directory, { recursive: true, force: true }).catch((e) => append(e.message));
-      }
-      await run2.stopDebugger?.();
-      run2.state = run2.cancelled ? "cancelled" : code === 0 ? "passed" : "failed";
-      if (action === "restore") onRestore(ws, run2.state === "passed" ? target : null);
-    });
-    return { token };
+        await run2.stopDebugger?.();
+        run2.state = run2.cancelled ? "cancelled" : code === 0 ? "passed" : "failed";
+        if (action === "restore") onRestore(ws, run2.state === "passed" ? target : null);
+      });
+    }
   });
   register("coverageSummary", async ({ workspaceId, offset = 0 }) => {
     const ws = await workspace();
@@ -8504,7 +8822,7 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
       total: file.lines.size,
       covered: [...file.lines.values()].filter(Boolean).length
     }));
-    return { token: report?.token, rows };
+    return { token: report?.token ?? null, rows };
   });
   register("openCoverage", async ({ workspaceId, token, path: rel }) => {
     const ws = await workspace(), report = coverage.get(ws.id), file = report?.files.get(rel);
@@ -8515,11 +8833,11 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
   });
   register("coverageInfo", (_, id) => {
     const tab = binding(id);
-    return coverage.get(tab.ws.id)?.files.get(path13.relative(tab.ws.root, tab.file))?.hash || null;
+    return coverage.get(tab.ws.id)?.files.get(path14.relative(tab.ws.root, tab.file))?.hash || null;
   });
   register("coverageLines", ({ hash, first, last }, id) => {
     const tab = binding(id);
-    const file = coverage.get(tab.ws.id)?.files.get(path13.relative(tab.ws.root, tab.file));
+    const file = coverage.get(tab.ws.id)?.files.get(path14.relative(tab.ws.root, tab.file));
     if (!file || file.hash !== hash) return [];
     return [...file.lines].filter(([line]) => line >= first && line <= last);
   });
@@ -8566,10 +8884,10 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
 }
 
 // src/worker/rename.mjs
-import path14 from "node:path";
+import path15 from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { access as access2, chmod, constants, readFile as readFile6, rename as rename3, stat as stat3, unlink, writeFile as writeFile4 } from "node:fs/promises";
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { access as access2, chmod, constants, readFile as readFile6, rename as rename3, stat as stat4, unlink, writeFile as writeFile4 } from "node:fs/promises";
 function changedText(text, edits) {
   const starts = [0];
   for (const match of text.matchAll(/\r\n|\n|\r/g)) starts.push(match.index + match[0].length);
@@ -8591,7 +8909,7 @@ function renameService({ register, tabs, binding, service, post }) {
   const pending2 = /* @__PURE__ */ new Map(), busy = /* @__PURE__ */ new Set();
   const liveFile = (file, ws) => [...tabs.values()].find((t) => t.ws.root === ws.root && t.file === file);
   async function editor(tab, payload) {
-    const ticket = randomUUID2();
+    const ticket = randomUUID3();
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending2.delete(ticket);
@@ -8622,7 +8940,7 @@ function renameService({ register, tabs, binding, service, post }) {
     const files = [];
     for (const { textDocument, edits } of rows) {
       if (!textDocument?.uri?.startsWith("file:") || !edits) throw Error("Unsupported rename operation.");
-      const rel = path14.relative(tab.ws.root, fileURLToPath(textDocument.uri));
+      const rel = path15.relative(tab.ws.root, fileURLToPath(textDocument.uri));
       const file = await resolveFile(tab.ws.root, rel, /\.csx?$/i);
       const live = liveFile(file, tab.ws);
       const snapshot = revisions.get(file);
@@ -8643,7 +8961,7 @@ function renameService({ register, tabs, binding, service, post }) {
         after: bom + changedText(original, edits)
       });
     }
-    const token = randomUUID2();
+    const token = randomUUID3();
     tab.rename = { token, files };
     return { token, files: files.map((f) => ({ path: f.rel, lines: f.edits.map((e) => e.range.start.line + 1) })) };
   });
@@ -8656,7 +8974,7 @@ function renameService({ register, tabs, binding, service, post }) {
     async function check(f) {
       if (await resolveFile(tab.ws.root, f.rel, /\.csx?$/i) !== f.file || liveFile(f.file, tab.ws) !== f.live || f.live?.revision !== f.revision || await readFile6(f.file, "utf8") !== f.disk) throw Error("File changed: " + f.rel);
       await access2(f.file, constants.W_OK);
-      if (!((await stat3(f.file)).mode & 146)) throw Error("Read-only file: " + f.rel);
+      if (!((await stat4(f.file)).mode & 146)) throw Error("Read-only file: " + f.rel);
     }
     try {
       for (const f of plan.files) {
@@ -8665,8 +8983,8 @@ function renameService({ register, tabs, binding, service, post }) {
           locked.push(f);
           await editor(f.live, { token, phase: "prepare", revision: f.revision });
         } else {
-          f.temp = f.file + "." + randomUUID2() + ".tmp";
-          const mode = (await stat3(f.file)).mode;
+          f.temp = f.file + "." + randomUUID3() + ".tmp";
+          const mode = (await stat4(f.file)).mode;
           await writeFile4(f.temp, f.after, { flag: "wx", mode });
           staged.push(f);
           await chmod(f.temp, mode);
@@ -8704,9 +9022,9 @@ function renameService({ register, tabs, binding, service, post }) {
 }
 
 // src/worker/roslyn.mjs
-var import_node2 = __toESM(require_main(), 1);
-import path15 from "node:path";
-import { spawn as spawn4 } from "node:child_process";
+var import_node3 = __toESM(require_main(), 1);
+import path16 from "node:path";
+import { spawn as spawn6 } from "node:child_process";
 import { pathToFileURL } from "node:url";
 var Roslyn = class {
   constructor(options) {
@@ -8727,16 +9045,16 @@ var Roslyn = class {
   }, onExit = () => {
   }, refresh = () => {
   } }) {
-    const folder = path15.dirname(path15.join(root, target));
+    const folder = path16.dirname(path16.join(root, target));
     const host = await roslynHost(folder, toolDir2);
     this.toolchain = host.toolchain;
     if (this.closed) throw Error("Roslyn stopped.");
     const uri = pathToFileURL(root).href;
-    const folders = [{ uri, name: path15.basename(root) }];
-    const solution = /\.slnx?$/i.test(target) ? [path15.join(root, target)] : [];
+    const folders = [{ uri, name: path16.basename(root) }];
+    const solution = /\.slnx?$/i.test(target) ? [path16.join(root, target)] : [];
     if (!solution.length)
-      folders[0] = { uri: pathToFileURL(folder).href, name: path15.basename(folder) };
-    const child = spawn4(
+      folders[0] = { uri: pathToFileURL(folder).href, name: path16.basename(folder) };
+    const child = spawn6(
       host.dotnet.exe,
       [...host.args, ...solution],
       {
@@ -8747,9 +9065,9 @@ var Roslyn = class {
       }
     );
     this.child = child;
-    this.rpc = (0, import_node2.createMessageConnection)(
-      new import_node2.StreamMessageReader(child.stdout),
-      new import_node2.StreamMessageWriter(child.stdin)
+    this.rpc = (0, import_node3.createMessageConnection)(
+      new import_node3.StreamMessageReader(child.stdout),
+      new import_node3.StreamMessageWriter(child.stdin)
     );
     let error = "";
     child.stderr.on("data", (chunk) => {
@@ -8843,7 +9161,7 @@ var Roslyn = class {
   async sendRequest(method, params, signal) {
     await this.ready;
     signal?.throwIfAborted();
-    const source = new import_node2.CancellationTokenSource();
+    const source = new import_node3.CancellationTokenSource();
     const cancel = () => source.cancel();
     signal?.addEventListener("abort", cancel, { once: true });
     try {
@@ -8920,7 +9238,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
   }
   async function loadedAfterWrites(server, files) {
     if (!server.selfRestoredAt || !files.length) return false;
-    const written = await Promise.all(files.map((file) => stat4(file).then((info) => info.mtimeMs, () => Infinity)));
+    const written = await Promise.all(files.map((file) => stat5(file).then((info) => info.mtimeMs, () => Infinity)));
     return written.every((time) => time <= server.selfRestoredAt);
   }
   async function refreshRestored(ws, { assets, targets }) {
@@ -9023,7 +9341,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
   }
   function activeFile(ws) {
     const tab = tabs.get(activeEditors.get(ws.id));
-    return tab ? { project: tab.project, target: tab.target, path: path16.relative(ws.root, tab.file) } : null;
+    return tab ? { project: tab.project, target: tab.target, path: path17.relative(ws.root, tab.file) } : null;
   }
   function notifyExplorer(ws) {
     const explorer = explorers.get(ws.id);
@@ -9059,7 +9377,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     if (!uri?.startsWith("file:") || !range) return null;
     const file = fileURLToPath2(uri);
     if (!inside(ws.root, file) || !/\.csx?$/i.test(file)) return null;
-    return { path: path16.relative(ws.root, file), range, ...item.label ? { label: item.label } : {} };
+    return { path: path17.relative(ws.root, file), range, ...item.label ? { label: item.label } : {} };
   }
   async function workspaceLocations(ws, result, signal) {
     const rows = [result || []].flat().map((item) => location(ws, item)).filter(Boolean);
@@ -9070,7 +9388,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
       await Promise.all(
         paths.slice(i, i + 32).map(async (rel) => {
           const file = await resolveFile(ws.root, rel, /\.csx?$/i).catch(() => null);
-          if (file) safe.set(rel, path16.relative(ws.root, file));
+          if (file) safe.set(rel, path17.relative(ws.root, file));
         })
       );
     }
@@ -9201,7 +9519,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const group = key(workspaceId, target);
     const server = await service({ ws: snapshot.ws, group, target });
     try {
-      server.warming ??= server.sendRequest("orca/warmProject", { project: path16.join(snapshot.ws.root, project) });
+      server.warming ??= server.sendRequest("orca/warmProject", { project: path17.join(snapshot.ws.root, project) });
       await server.warming;
     } catch (error) {
       server.warming = null;
@@ -9230,7 +9548,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     let owner = { project, target, display: item.display };
     if (membership !== snapshot.membership || [...snapshot.layouts.values()].some((layout) => layout.error)) {
       const cache = indexFor(snapshot.ws);
-      const file = path16.resolve(snapshot.ws.root, item.path);
+      const file = path17.resolve(snapshot.ws.root, item.path);
       const cacheKey = key(file, project, target);
       owner = cache.owners.get(cacheKey) ?? await findProjectTarget(
         snapshot.ws.root,
@@ -9265,7 +9583,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const owner = await findProjectTarget(
       ws.root,
       index,
-      path16.relative(ws.root, file),
+      path17.relative(ws.root, file),
       { toolDir: serverDir, project, target, signal }
     );
     if (owner && membership === cache.membership) cache.owners.set(cacheKey, owner);
@@ -9384,7 +9702,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
         if (await resolveFile(ws.root, identity.path, /\.cs$/i) !== choice.file) return null;
       } else {
         const matches = (await candidates(ws.root, index, choice.hint)).filter((row) => row.matches);
-        if (matches.length !== 1 || path16.resolve(ws.root, matches[0].path) !== choice.file) return null;
+        if (matches.length !== 1 || path17.resolve(ws.root, matches[0].path) !== choice.file) return null;
       }
       if (cache.membership !== choice.membership || explorers.get(ws.id)?.solution !== choice.preferred) {
         choice.owner = await ownerFor(ws, index, choice.file, signal);
@@ -9398,7 +9716,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
   register("bind", async ({ target, hash }, id, signal) => {
     const choice = choices2.get(id);
     if (!hash) return bind(id, target, choice);
-    if (choice?.unique && path16.resolve(choice.ws.root, choice.unique) === choice.file) {
+    if (choice?.unique && path17.resolve(choice.ws.root, choice.unique) === choice.file) {
       const result = await verifiedBind(id, choices2, hash, signal);
       if (result?.target) return result;
     }
@@ -9426,7 +9744,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     };
     tabs.set(id, tab);
     lastTargets.set(ws.id, owner.target);
-    return { workspaceId: ws.id, path: path16.relative(ws.root, file), ...owner, range: takeJump(tab) };
+    return { workspaceId: ws.id, path: path17.relative(ws.root, file), ...owner, range: takeJump(tab) };
   }
   function binding(id) {
     const tab = tabs.get(id);
@@ -9447,7 +9765,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     if (activeEditors.get(tab.ws.id) === tab.id) notifyExplorer(tab.ws);
     tab.membership = generation;
     lastTargets.set(tab.ws.id, owner.target);
-    post(tab, "scope", { ...owner, path: path16.relative(tab.ws.root, tab.file) });
+    post(tab, "scope", { ...owner, path: path17.relative(tab.ws.root, tab.file) });
   }
   async function checkMembership(tab) {
     const cache = indexFor(tab.ws);
@@ -9459,7 +9777,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
       const previous = index.projects.includes(tab.project) ? await ownerFor(tab.ws, index, tab.file, void 0, { project: tab.project, target: tab.target }) : null;
       const owner = previous ?? await ownerFor(tab.ws, index, tab.file);
       if (tabs.get(tab.id) !== tab) throw Error("The active file changed.");
-      if (!owner) throw Error("No C# project contains " + path16.relative(tab.ws.root, tab.file));
+      if (!owner) throw Error("No C# project contains " + path17.relative(tab.ws.root, tab.file));
       await applyOwner(tab, owner, generation);
     })();
     try {
@@ -9594,7 +9912,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
         "insertTextFormat"
       ];
       const items = Array.isArray(result) ? result : result?.items || [];
-      const batch = randomUUID3();
+      const batch = randomUUID4();
       tab.completions = { batch, items, revision, memberList };
       const options = items.map((item, index) => {
         const row = Object.fromEntries(
@@ -9607,7 +9925,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     }
     const json = JSON.stringify(result ?? null);
     if (Buffer.byteLength(json) <= 2e5) return result;
-    const token = randomUUID3();
+    const token = randomUUID4();
     tab.responses ??= /* @__PURE__ */ new Map();
     tab.responses.set(method, { token, json });
     return { transfer: token, length: json.length };
@@ -9616,7 +9934,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const tab = binding(id);
     const file = await resolveFile(tab.ws.root, rel, /\.csx?$/i);
     const live = servers.get(tab.group)?.documents.get(pathToFileURL2(file).href);
-    const info = live || await stat4(file);
+    const info = live || await stat5(file);
     const version = live ? "live:" + live.version : "disk:" + info.mtimeMs + ":" + info.size;
     if (tab.preview?.file !== file || tab.preview.version !== version) {
       const text = live?.text ?? await readFile7(file, { encoding: "utf8", signal });
@@ -9661,7 +9979,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const tab = tabs.get(id);
     if (tab?.ws.id === ws.id) await checkMembership(tab);
     const target = tab?.ws.id === ws.id && tab.target || explorers.get(ws.id)?.solution || lastTargets.get(ws.id) || index.solutions.length === 1 && index.solutions[0] || index.projects.length === 1 && index.projects[0] || null;
-    const session = { ws, target, token: randomUUID3() };
+    const session = { ws, target, token: randomUUID4() };
     endSearch(id);
     searches.set(id, session);
     return { token: session.token, workspace: ws.name, target };
@@ -9681,7 +9999,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
       throw Error("Search changed. Run the query again.");
     const sequence = session.sequence;
     const group = key(ws.id, target);
-    const page = offset ? session.page : { token: randomUUID3(), pattern, group, server: await service({ ws, target, group }) };
+    const page = offset ? session.page : { token: randomUUID4(), pattern, group, server: await service({ ws, target, group }) };
     try {
       const result = await page.server.sendRequest("orca/workspaceSymbolPage", {
         query: pattern,
@@ -9764,7 +10082,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const ws = tab?.ws ?? await workspace();
     const dotnet = await dotnetFor(tab?.target ? targetFolder(ws.root, tab.target) : ws.root);
     const { dir } = await helperDirectory(serverDir, dotnet);
-    await run(dotnet.exe, ["tool", "restore", "--tool-manifest", path16.join(dir, "dotnet-tools.json")], {
+    await run(dotnet.exe, ["tool", "restore", "--tool-manifest", path17.join(dir, "dotnet-tools.json")], {
       cwd: dir,
       env: dotnet.env()
     });
@@ -9802,7 +10120,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     for (const tab of tabs.values()) if (tab.ws.id === ws.id) {
       tab.problems?.forEach((p, index) => all.push({
         id: tab.id,
-        path: path16.relative(ws.root, tab.file),
+        path: path17.relative(ws.root, tab.file),
         revision: tab.revision,
         report: tab.problemVersion,
         index,
@@ -9819,7 +10137,7 @@ function createWorker(orca, serverDir = toolDir, startServer = (options) => new 
     const p = target?.problems?.[index];
     if (ws.id !== workspaceId || target?.ws.id !== ws.id || target.revision !== revision || target.problemVersion !== report || !p)
       throw Error("This diagnostic has changed.");
-    return openFile(ws, path16.relative(ws.root, target.file), p.range, { target: target.target });
+    return openFile(ws, path17.relative(ws.root, target.file), p.range, { target: target.target });
   });
   register("close", (_, id) => {
     problemPanels.delete(id);

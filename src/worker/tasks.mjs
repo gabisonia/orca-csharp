@@ -1,7 +1,7 @@
 import path from 'node:path'
 import os from 'node:os'
-import { mkdtempSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync, mkdtempSync } from 'node:fs'
+import { rm, stat } from 'node:fs/promises'
 import { launchSettings } from './launch.mjs'
 import { readCoverage } from './coverage.mjs'
 import { testResults } from './test-results.mjs'
@@ -9,21 +9,13 @@ import { createInterface } from 'node:readline'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dotnetFor, resolveFile, run as runCli, runDotnet } from './workspace.mjs'
+import { coverageArguments, runTestingPlatform, selectTestingPlatformNodes, testingPlatformRow } from './testing-platform.mjs'
+import { terminate } from './process-tree.mjs'
 
-function terminate(child) {
-  if (!child?.pid) return
-  if (process.platform === 'win32') {
-    const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-    killer.on('error', () => child.kill())
-  } else {
-    try { process.kill(-child.pid, 'SIGTERM') } catch {}
-    const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL') } catch {} }, 1500)
-    child.once('close', () => {
-      try { process.kill(-child.pid, 0) } catch { clearTimeout(timer) }
-    })
-    timer.unref()
-  }
-}
+const testPackages = new Set(['microsoft.net.test.sdk', 'mstest', 'mstest.testadapter', 'xunit.v3', 'xunit.v3.mtp-v1',
+  'xunit.v3.mtp-v2', 'nunit3testadapter', 'tunit', 'tunit.engine', 'microsoft.testing.platform'])
+const enabled = value => value?.toLowerCase() === 'true'
+
 async function testHostChild(pid, runner) {
   const visited = new Set()
   let current = pid
@@ -40,7 +32,124 @@ async function testHostChild(pid, runner) {
 }
 export function projectTasks({ register, workspace, explorers, indexFor, openFile, onRestoreStart, onRestore, attachTest, binding, coverageChanged = () => {}, startups = new Map() }) {
   const runs = new Map()
-  const discoveries = new Map(), failures = new Map(), coverage = new Map()
+  const discoveries = new Map(), failures = new Map(), coverage = new Map(), platformNodes = new Map(), platformTargets = new Map()
+  function recordResults(ws, target, key, rows) {
+    const known = discoveries.get(key) || new Set()
+    for (const row of rows) {
+      known.add(row.name)
+      const failureKey = JSON.stringify([ws.id, target, row.name])
+      const source = row.detail.match(/ in ([^\n]+):line (\d+)/)
+      const location = source ? { file: source[1], line: Number(source[2]) - 1 } :
+        ['Failed', 'Error', 'Timeout'].includes(row.outcome) ? row.location : null
+      delete row.location
+      if (location) failures.set(failureKey, { rel: path.relative(ws.root, location.file), line: location.line })
+      else failures.delete(failureKey)
+      row.located = !!location
+    }
+    discoveries.set(key, known)
+  }
+  function capture(run, dotnet, folder, args, append, { echo = false } = {}) {
+    return new Promise((resolve, reject) => {
+      let stdout = ''
+      const child = run.child = spawn(dotnet.exe, args, {
+        cwd: folder, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
+        env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_NOLOGO: '1' }),
+      })
+      child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; if (echo) append(chunk) })
+      child.stderr.setEncoding('utf8').on('data', append)
+      child.once('error', reject)
+      child.once('close', status => {
+        if (status === 0) return resolve(stdout)
+        if (!echo) append(stdout)
+        reject(Error('dotnet ' + args[0] + ' failed.'))
+      })
+    })
+  }
+  async function stamp(...files) {
+    return (await Promise.all(files.map(file => file ? stat(file).then(info => info.mtimeMs, () => 0) : 0))).join(':')
+  }
+  // Test packages set IsTestingPlatformApplication from their restored build files, and only
+  // an inner build of a multi-targeted project imports them.
+  async function testingPlatformTarget(run, dotnet, file, folder, append) {
+    const cached = platformTargets.get(file)
+    if (cached && cached.stamp === await stamp(file, cached.assets)) return cached.targetPath
+    const query = async framework => JSON.parse(await capture(run, dotnet, folder, ['msbuild', file, '-nologo',
+      '-getProperty:IsTestingPlatformApplication,TargetPath,ProjectAssetsFile,TargetFrameworks',
+      ...(framework ? ['-property:TargetFramework=' + framework] : [])], append)).Properties
+    let properties = await query()
+    const framework = properties.TargetFrameworks.split(';').map(name => name.trim()).find(Boolean)
+    if (framework) properties = await query(framework)
+    if (!enabled(properties.IsTestingPlatformApplication) && !existsSync(properties.ProjectAssetsFile)) {
+      await capture(run, dotnet, folder, ['restore', file], append, { echo: true })
+      properties = await query(framework)
+    }
+    const targetPath = enabled(properties.IsTestingPlatformApplication) ? properties.TargetPath : null
+    platformTargets.set(file, { targetPath, assets: properties.ProjectAssetsFile, stamp: await stamp(file, properties.ProjectAssetsFile) })
+    return targetPath
+  }
+  async function runTestingPlatformTask({ ws, run, target, file, folder, dotnet, key, test, methods, append, startCli }) {
+    const { action, token } = run
+    let directory, code = 1
+    try {
+      const targetPath = await testingPlatformTarget(run, dotnet, file, folder, append)
+      if (run.cancelled) return
+      if (!targetPath) {
+        startCli()
+        run.cli = true
+        return
+      }
+      await capture(run, dotnet, folder, ['build', file, '--nologo'], append, { echo: true })
+      if (run.cancelled) return
+      const common = { dotnet, targetPath, output: append, started: child => {
+        run.child = child
+        if (run.cancelled) terminate(child)
+      } }
+      let tests
+      if (methods) tests = selectTestingPlatformNodes(await runTestingPlatform({ ...common, method: 'testing/discoverTests' }), methods)
+      else if (test) tests = [platformNodes.get(key)?.get(test)].filter(Boolean)
+      if (tests && !tests.length) throw Error('No matching test ran.')
+      if (run.cancelled) return
+      const args = action === 'coverage' ? coverageArguments(targetPath, directory = mkdtempSync(path.join(os.tmpdir(), 'orca-mtp-'))) : []
+      const attached = action === 'debugTest' ? async pid => {
+        const stop = await attachTest(ws, target, pid)
+        if (run.cancelled) await stop()
+        else run.stopDebugger = stop
+      } : undefined
+      const nodes = await runTestingPlatform({ ...common, args, attached, tests,
+        method: action === 'discover' ? 'testing/discoverTests' : 'testing/runTests' })
+      const known = platformNodes.get(key) || new Map()
+      for (const node of nodes) {
+        const identity = Object.fromEntries(Object.entries(node).filter(([name]) =>
+          ['uid', 'display-name', 'node-type'].includes(name) || name.startsWith('location.')))
+        known.set(testingPlatformRow(node).name, { ...identity, 'execution-state': 'discovered' })
+      }
+      platformNodes.set(key, known)
+      if (action === 'discover') {
+        run.tests = nodes.map(node => ({ name: testingPlatformRow(node).name })).sort((a, b) => a.name.localeCompare(b.name))
+        discoveries.set(key, new Set(run.tests.map(row => row.name)))
+        code = 0
+        return
+      }
+      run.tests = nodes.map(testingPlatformRow)
+      recordResults(ws, target, key, run.tests)
+      if ((test || methods) && !run.tests.length) throw Error('No matching test ran.')
+      if (action === 'coverage' && !run.cancelled) {
+        const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects)
+        if (coverage.get(ws.id)?.token === token && !run.cancelled) {
+          coverage.set(ws.id, { token, files })
+          coverageChanged(ws)
+        }
+      }
+      code = run.tests.some(row => ['Failed', 'Error', 'Timeout', 'Aborted'].includes(row.outcome)) ? 1 : 0
+    } catch (error) {
+      if (!run.cancelled) append('\n' + error.message)
+    } finally {
+      if (directory) await rm(directory, { recursive: true, force: true }).catch(error => append(error.message))
+      if (run.cli) return
+      await run.stopDebugger?.()
+      run.state = run.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed'
+    }
+  }
   register('launchProfiles', async ({ workspaceId, target }) => {
     const ws = await workspace()
     if (ws.id !== workspaceId || !(await indexFor(ws).read()).projects.includes(target)) throw Error('Select a workspace project.')
@@ -53,10 +162,11 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     for (let i = 0; i < projects.length; i += 4) {
       await Promise.all(projects.slice(i, i + 4).map(async project => {
         const file = await resolveFile(ws.root, project, /\.csproj$/i)
-        const { stdout } = await runDotnet(path.dirname(file), ['msbuild', file, '-nologo', '-getProperty:IsTestProject', '-getItem:PackageReference'], { signal })
-        const result = JSON.parse(stdout)
-        if (result.Properties.IsTestProject?.toLowerCase() === 'true' ||
-            result.Items.PackageReference.some(p => p.Identity.toLowerCase() === 'microsoft.net.test.sdk')) tests.push(project)
+        const { stdout } = await runDotnet(path.dirname(file), ['msbuild', file, '-nologo',
+          '-getProperty:IsTestProject,IsTestingPlatformApplication,UsingMSTestSdk', '-getItem:PackageReference'], { signal })
+        const { Properties: properties, Items: items } = JSON.parse(stdout)
+        if (enabled(properties.IsTestProject) || enabled(properties.IsTestingPlatformApplication) || enabled(properties.UsingMSTestSdk) ||
+            items.PackageReference.some(p => testPackages.has(p.Identity.toLowerCase()))) tests.push(project)
       }))
     }
     return { workspaceId: ws.id, projects: tests.sort() }
@@ -90,107 +200,105 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
     const folder = path.dirname(file)
     const dotnet = await dotnetFor(folder)
     if (runs.get(id)?.state === 'running') throw Error('A command is already running.')
-    const args = action === 'run' ? ['run', '--project', file, ...(profile ? ['--launch-profile', profile] : ['--no-launch-profile'])] :
-      action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
-      [testing ? 'test' : action === 'rebuild' ? 'build' : action, file, '--nologo']
-    if (action === 'rebuild') args.push('-t:Rebuild')
-    if (action === 'discover') args.push('--list-tests')
-    let directory
-    if (['test', 'debugTest', 'coverage'].includes(action)) {
-      directory = mkdtempSync(path.join(os.tmpdir(), 'orca-vstest-'))
-      args.push('--logger', 'trx', '--results-directory', directory)
-      if (action === 'coverage') args.push('--collect', 'XPlat Code Coverage;Format=cobertura')
-      if (methods) {
-        const filters = methods.map(method => 'FullyQualifiedName=' + method.replace(/[\\()&|=!~]/g, c => '\\' + c))
-        args.push('--filter', filters.map(f => '(' + f + ')').join('|'))
-      } else if (test) {
-        const exact = test.replace(/[\\()&|=!~]/g, c => '\\' + c)
-        args.push('--filter', '(FullyQualifiedName=' + exact + ')|(DisplayName=' + exact + ')|(Name=' + exact + ')')
-      }
-    }
     const token = randomUUID()
     const run = { token, target, action, workspaceId, state: 'running', output: '', errors: [], tests: [] }
     runs.set(id, run)
     if (action === 'coverage') { coverage.set(ws.id, { token, files: new Map() }); coverageChanged(ws) }
-    const child = run.child = spawn(dotnet.exe, args, {
-      cwd: folder, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
-      env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1', ...(action === 'debugTest' ? { VSTEST_HOST_DEBUG: '1' } : {}) }),
-    })
-    if (action === 'restore') onRestoreStart(ws)
-    const seen = new Set()
-    let listing = false
-    function parseLine(line) {
-      if (action === 'debugTest' && !run.attaching) {
-        const match = line.match(/^Process Id:\s*(\d+),\s*Name:/i)
-        if (match) {
-          run.attaching = true
-          testHostChild(Number(match[1]), child.pid).then(pid => {
-            if (run.cancelled) throw Error('Test cancelled.')
-            return attachTest(ws, target, pid)
-          }).then(stop => {
-            if (run.cancelled || run.state !== 'running') void stop()
-            else run.stopDebugger = stop
-          }).catch(error => { append('\n' + error.message); terminate(child) })
-        }
-      }
-      if (action === 'discover') {
-        if (/^The following Tests are available:/i.test(line.trim())) listing = true
-        else if (listing && /^    \S/.test(line)) seen.add(line.trim())
-        else if (line.trim()) listing = false
-        return
-      }
-      if (!['build', 'rebuild', 'watch', 'clean'].includes(action)) return
-      const match = line.match(/^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\)\s*:\s*(error|warning)\s+([\w-]+)\s*:\s*(.*?)(?:\s+\[[^\]]+\])?$/i)
-      if (!match) return
-      const [, file, row, column, severity, code, message] = match
-      const rel = path.relative(ws.root, path.resolve(folder, file))
-      if (path.isAbsolute(rel) || rel.startsWith('..' + path.sep) || !/\.csx?$/i.test(rel)) return
-      const label = rel + '(' + row + ',' + column + ') · ' + severity + ' ' + code + ' · ' + message
-      if (seen.has(label)) return
-      seen.add(label)
-      run.errors.push({ label, rel, position: { line: Number(row) - 1, character: Number(column) - 1 } })
-    }
     const append = chunk => { run.output = (run.output + chunk).slice(-20000) }
-    for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding('utf8')
-      stream.on('data', append)
-      createInterface({ input: stream, crlfDelay: Infinity }).on('line', parseLine)
-    }
-    child.on('error', e => append(e.message))
-    child.once('close', async code => {
-      try {
-        if (directory) {
-          run.tests = await testResults(directory)
-          if (action === 'coverage' && !run.cancelled) {
-            const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects)
-            if (coverage.get(ws.id)?.token === token && !run.cancelled) {
-              coverage.set(ws.id, { token, files })
-              coverageChanged(ws)
-            }
-          }
-          const known = discoveries.get(key) || new Set()
-          for (const result of run.tests) {
-            known.add(result.name)
-            const failureKey = JSON.stringify([ws.id, target, result.name])
-            const source = result.detail.match(/ in ([^\n]+):line (\d+)/)
-            if (source) failures.set(failureKey, { rel: path.relative(ws.root, source[1]), line: Number(source[2]) - 1 })
-            else failures.delete(failureKey)
-          }
-          discoveries.set(key, known)
-          if ((test || methods) && !run.cancelled && !run.tests.length) { append('No matching test ran.'); code = 1 }
-        }
-        if (action === 'discover' && code === 0 && !run.cancelled) {
-          discoveries.set(key, seen)
-          run.tests = [...seen].sort().map(name => ({ name }))
-        }
-      } catch (e) { append(e.message); code = 1 }
-      finally { if (directory) await rm(directory, { recursive: true, force: true }).catch(e => append(e.message)) }
-
-      await run.stopDebugger?.()
-      run.state = run.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed'
-      if (action === 'restore') onRestore(ws, run.state === 'passed' ? target : null)
-    })
+    if (testing && /\.csproj$/i.test(file))
+      void runTestingPlatformTask({ ws, run, target, file, folder, dotnet, key, test, methods, append, startCli })
+    else startCli()
     return { token }
+    function startCli() {
+      if (run.cancelled) { run.state = 'cancelled'; return }
+      const args = action === 'run' ? ['run', '--project', file, ...(profile ? ['--launch-profile', profile] : ['--no-launch-profile'])] :
+        action === 'watch' ? ['watch', '--project', file, '--non-interactive', 'build'] :
+        [testing ? 'test' : action === 'rebuild' ? 'build' : action, file, '--nologo']
+      if (action === 'rebuild') args.push('-t:Rebuild')
+      if (action === 'discover') args.push('--list-tests')
+      let directory
+      if (['test', 'debugTest', 'coverage'].includes(action)) {
+        directory = mkdtempSync(path.join(os.tmpdir(), 'orca-vstest-'))
+        args.push('--logger', 'trx', '--results-directory', directory)
+        if (action === 'coverage') args.push('--collect', 'XPlat Code Coverage;Format=cobertura')
+        if (methods) {
+          const filters = methods.map(method => 'FullyQualifiedName=' + method.replace(/[\\()&|=!~]/g, c => '\\' + c))
+          args.push('--filter', filters.map(f => '(' + f + ')').join('|'))
+        } else if (test) {
+          const exact = test.replace(/[\\()&|=!~]/g, c => '\\' + c)
+          args.push('--filter', '(FullyQualifiedName=' + exact + ')|(DisplayName=' + exact + ')|(Name=' + exact + ')')
+        }
+      }
+      const child = run.child = spawn(dotnet.exe, args, {
+        cwd: folder, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32',
+        env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: 'en-US', DOTNET_WATCH_SUPPRESS_EMOJIS: '1', ...(action === 'debugTest' ? { VSTEST_HOST_DEBUG: '1' } : {}) }),
+      })
+      if (action === 'restore') onRestoreStart(ws)
+      const seen = new Set()
+      let listing = false
+      function parseLine(line) {
+        if (action === 'debugTest' && !run.attaching) {
+          const match = line.match(/^Process Id:\s*(\d+),\s*Name:/i)
+          if (match) {
+            run.attaching = true
+            testHostChild(Number(match[1]), child.pid).then(pid => {
+              if (run.cancelled) throw Error('Test cancelled.')
+              return attachTest(ws, target, pid)
+            }).then(stop => {
+              if (run.cancelled || run.state !== 'running') void stop()
+              else run.stopDebugger = stop
+            }).catch(error => { append('\n' + error.message); terminate(child) })
+          }
+        }
+        if (action === 'discover') {
+          if (/^The following Tests are available:/i.test(line.trim())) listing = true
+          else if (listing && /^    \S/.test(line)) seen.add(line.trim())
+          else if (line.trim()) listing = false
+          return
+        }
+        if (!['build', 'rebuild', 'watch', 'clean'].includes(action)) return
+        const match = line.match(/^\s*(.+?)\((\d+),(\d+)(?:,\d+,\d+)?\)\s*:\s*(error|warning)\s+([\w-]+)\s*:\s*(.*?)(?:\s+\[[^\]]+\])?$/i)
+        if (!match) return
+        const [, file, row, column, severity, code, message] = match
+        const rel = path.relative(ws.root, path.resolve(folder, file))
+        if (path.isAbsolute(rel) || rel.startsWith('..' + path.sep) || !/\.csx?$/i.test(rel)) return
+        const label = rel + '(' + row + ',' + column + ') · ' + severity + ' ' + code + ' · ' + message
+        if (seen.has(label)) return
+        seen.add(label)
+        run.errors.push({ label, rel, position: { line: Number(row) - 1, character: Number(column) - 1 } })
+      }
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.setEncoding('utf8')
+        stream.on('data', append)
+        createInterface({ input: stream, crlfDelay: Infinity }).on('line', parseLine)
+      }
+      child.on('error', e => append(e.message))
+      child.once('close', async code => {
+        try {
+          if (directory) {
+            run.tests = await testResults(directory)
+            if (action === 'coverage' && !run.cancelled) {
+              const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects)
+              if (coverage.get(ws.id)?.token === token && !run.cancelled) {
+                coverage.set(ws.id, { token, files })
+                coverageChanged(ws)
+              }
+            }
+            recordResults(ws, target, key, run.tests)
+            if ((test || methods) && !run.cancelled && !run.tests.length) { append('No matching test ran.'); code = 1 }
+          }
+          if (action === 'discover' && code === 0 && !run.cancelled) {
+            discoveries.set(key, seen)
+            run.tests = [...seen].sort().map(name => ({ name }))
+          }
+        } catch (e) { append(e.message); code = 1 }
+        finally { if (directory) await rm(directory, { recursive: true, force: true }).catch(e => append(e.message)) }
+
+        await run.stopDebugger?.()
+        run.state = run.cancelled ? 'cancelled' : code === 0 ? 'passed' : 'failed'
+        if (action === 'restore') onRestore(ws, run.state === 'passed' ? target : null)
+      })
+    }
   })
   register('coverageSummary', async ({ workspaceId, offset = 0 }) => {
     const ws = await workspace()
@@ -200,7 +308,7 @@ export function projectTasks({ register, workspace, explorers, indexFor, openFil
       path: file.path, project: file.project, total: file.lines.size,
       covered: [...file.lines.values()].filter(Boolean).length,
     }))
-    return { token: report?.token, rows }
+    return { token: report?.token ?? null, rows }
   })
   register('openCoverage', async ({ workspaceId, token, path: rel }) => {
     const ws = await workspace(), report = coverage.get(ws.id), file = report?.files.get(rel)

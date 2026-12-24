@@ -1,15 +1,15 @@
 # C# for Orca
 
-A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. Roslyn supplies semantic highlighting, IntelliSense, import fixes, symbol rename, and navigation. Orca also provides panels for open-file diagnostics and VSTest.
+A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a folder, jump to a C# symbol, and inspect implementations and references inline. The editor uses CodeMirror with Light Modern and Dark Modern colors. Roslyn supplies semantic highlighting, IntelliSense, import fixes, symbol rename, and navigation. Orca also provides panels for open-file diagnostics and tests.
 
 ![Peek References showing the callers of a C# method, with Solution Explorer on the right](docs/peek-references.png)
 
 ## Install C# for Orca
 
-You need Orca Desktop 1.4.285 or later and the .NET 10 or .NET 11 SDK. To install the published v0.19.0 release directly from GitHub, run this command.
+You need Orca Desktop 1.4.285 or later and the .NET 10 or .NET 11 SDK. To install the published v0.20.0 release directly from GitHub, run this command.
 
 ```sh
-orca plugin install gabisonia/orca-csharp@v0.19.0
+orca plugin install gabisonia/orca-csharp@v0.20.0
 ```
 
 Review the workspace permissions, then run the approval command Orca prints. Open **Solution Explorer** in the right sidebar to select your solution.
@@ -104,9 +104,9 @@ Use **Quick Fix** on an unresolved type to choose a namespace or on an unused im
 - **Problems** groups diagnostics for open C# buffers by file and severity. Select one to open its source range.
 - In **Solution Explorer**, select a project or solution row and choose **Restore** or **Build**. Under **More…**, choose **Clean** or **Rebuild** for either target, or **Watch** to rebuild a project when its saved files change. The output shows the target and command status. Build reads saved files. Click a compiler diagnostic to open its location, or choose **Cancel** while a command is running.
 - Choose **More… → Set startup project…** on an executable project, select a launch profile, and run it. The Run button in the Explorer toolbar reuses the saved selection for that workspace. **Stop** ends the process.
-- In **Test Explorer**, select a VSTest-compatible project and choose **Discover tests**. Choose **Discover workspace** to group tests by project and class. Repeat discovery after adding or renaming tests. Click a test to run it, choose **Debug** to stop on its breakpoints, or use **Run project tests**. The C# gutter also has Run actions beside test classes and Run/Debug beside test methods. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
+- In **Test Explorer**, select a test project and choose **Discover tests**. xUnit, NUnit and MSTest projects work on VSTest and on Microsoft.Testing.Platform. TUnit projects run only on Microsoft.Testing.Platform. Test Explorer runs a project with `IsTestingPlatformApplication` (xUnit v3, MSTest.Sdk, the NUnit runner, TUnit) through Microsoft.Testing.Platform's server mode. It runs other projects with `dotnet test` on VSTest. Choose **Discover workspace** to group tests by project and class. Repeat discovery after adding or renaming tests. Click a test to run it, choose **Debug** to stop on its breakpoints, or use **Run project tests**. The C# gutter also has Run actions beside test classes and Run/Debug beside test methods. The panel displays pass, fail, and skip outcomes, failure messages, and cancellation status. Running tests executes the selected project’s test code on your machine.
 
-Choose **Run with coverage** in Test Explorer for a test project that references `coverlet.collector`. The report lists covered and executable lines by project and source file. Open a file to see ✓ and × in its gutter. **Hide line coverage** in the editor menu toggles the marks. A new coverage run replaces the previous report.
+Choose **Run with coverage** in Test Explorer for a test project that collects coverage. A VSTest project needs `coverlet.collector`. A Microsoft.Testing.Platform project needs `Microsoft.Testing.Extensions.CodeCoverage` (included in MSTest.Sdk, the MSTest package and TUnit) or `coverlet.MTP`. These collectors skip the test assembly itself, so the report covers the projects under test. The report lists covered and executable lines by project and source file. Open a file to see ✓ and × in its gutter. **Hide line coverage** in the editor menu toggles the marks. A new coverage run replaces the previous report.
 
 ## Managed debugging
 
