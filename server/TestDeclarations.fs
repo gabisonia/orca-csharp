@@ -16,7 +16,8 @@ let rec private testAttribute (symbol: INamedTypeSymbol) =
     else
         match symbol.ToDisplayString() with
         | "Xunit.FactAttribute" | "NUnit.Framework.TestAttribute" | "NUnit.Framework.TestCaseAttribute"
-        | "NUnit.Framework.TestCaseSourceAttribute" | "Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute" -> true
+        | "NUnit.Framework.TestCaseSourceAttribute" | "NUnit.Framework.TheoryAttribute"
+        | "Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute" | "TUnit.Core.TestAttribute" -> true
         | _ -> testAttribute symbol.BaseType
 
 let private isTest (symbol: ISymbol) =
