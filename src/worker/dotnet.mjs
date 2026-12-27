@@ -3,6 +3,7 @@ import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { oldestSdkMajor } from './toolchain.mjs'
 
 export const run = promisify(execFile)
 
@@ -120,14 +121,17 @@ async function choose(root) {
       ? 'The .NET CLI path in C# settings does not exist: ' + configuredPath
       : 'Install the .NET 10 SDK or later. No dotnet executable was found on PATH or in the standard install folders.')
   }
-  let first
+  let first, unsupported
   for (const exe of candidates) {
     try {
-      return describe(exe, await sdkVersion(exe, root))
+      const dotnet = describe(exe, await sdkVersion(exe, root))
+      if (dotnet.sdkMajor >= oldestSdkMajor) return dotnet
+      unsupported ??= dotnet
     } catch (error) {
       first ??= (error.stderr || error.stdout || error.message).trim()
     }
   }
+  if (unsupported) return unsupported
   throw Error(first.slice(0, 4000) + '\n\nChecked: ' + candidates.join(', '))
 }
 

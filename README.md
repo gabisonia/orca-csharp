@@ -6,11 +6,13 @@ A C# editor and Solution Explorer for [Orca Desktop](https://orca.dev/). Open a 
 
 ## Install C# for Orca
 
-You need Orca Desktop 1.4.285 or later and the .NET 10 or .NET 11 SDK. To install the published v0.20.0 release directly from GitHub, run this command.
+You need Orca Desktop 1.4.285 or later and the .NET 10 SDK. To install the published v0.18.1 release directly from GitHub, run this command.
 
 ```sh
-orca plugin install gabisonia/orca-csharp@v0.20.0
+orca plugin install gabisonia/orca-csharp@v0.18.1
 ```
+
+The .NET 11 SDK and Microsoft.Testing.Platform support described below is newer than v0.18.1. Until the next release, [install from source](#install-from-source) to use it.
 
 Review the workspace permissions, then run the approval command Orca prints. Open **Solution Explorer** in the right sidebar to select your solution.
 
@@ -20,7 +22,7 @@ The first time a solution or language feature needs a helper, the worker uses yo
 
 ## Choose the .NET SDK
 
-Each .NET major version gets its own language server. The .NET 10 SDK uses csharp-ls 0.28.0 and the .NET 11 SDK uses csharp-ls 0.30.0, as listed in [`server/toolchains.json`](server/toolchains.json). The newest SDK in the selected .NET install decides which one the helpers use.
+Each .NET major version gets its own language server. The .NET 10 SDK uses csharp-ls 0.28.0 and the .NET 11 SDK uses csharp-ls 0.30.0, as listed in [`server/toolchains.json`](server/toolchains.json). The SDK that a solution or project folder resolves decides which one it uses.
 
 For each solution or project, the worker picks the first `dotnet` that resolves an SDK in that folder. The nearest `global.json` at or above the folder decides, so one workspace can hold a .NET 10 solution and a .NET 11 solution. The worker checks these locations in order:
 
@@ -32,7 +34,7 @@ For each solution or project, the worker picks the first `dotnet` that resolves 
 6. Homebrew's `dotnet` and `dotnet@N` formulas.
 7. `/usr/share/dotnet` and `/usr/lib/dotnet`, or `Program Files\dotnet` on Windows.
 
-Homebrew and Microsoft's installer keep SDKs in separate folders, and a `dotnet` executable only sees the SDKs in its own folder. The worker tries each install until one resolves the SDK, so `brew install dotnet@10` next to `dotnet` works without settings. The **.NET CLI path** setting replaces the search with one `dotnet` for every folder. Solution Explorer shows the SDK version and the `dotnet` path for the selected solution under its header. Commands run from the solution or project folder, and builds, tests, and the debugger run on the same install.
+Homebrew and Microsoft's installer keep SDKs in separate folders, and a `dotnet` executable only sees the SDKs in its own folder. The worker tries each install until one resolves the SDK, and skips an SDK older than .NET 10 when a later install has a supported one. That way, `brew install dotnet@10` next to `dotnet` works without settings. The **.NET CLI path** setting replaces the search with one `dotnet` for every folder. Solution Explorer shows the SDK version and the `dotnet` path for the selected solution under its header. Commands run from the solution or project folder, and builds, tests, and the debugger run on the same install.
 
 An SDK newer than every entry in `toolchains.json` still works. The plugin runs the newest known language server on the newer runtime and says so in Solution Explorer. Syntax added in that newer C# version can show false errors until the plugin is updated.
 

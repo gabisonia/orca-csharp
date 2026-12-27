@@ -5963,6 +5963,28 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+
+// src/worker/toolchain.mjs
+var oldestSdkMajor = 10;
+function selectToolchain(table, sdkVersion2) {
+  const sdkMajor = Number(/^(\d+)\./.exec(sdkVersion2 || "")?.[1]);
+  if (!Number.isSafeInteger(sdkMajor)) throw Error("Unrecognized .NET SDK version: " + sdkVersion2);
+  const known = Object.keys(table).map(Number).filter(Number.isSafeInteger).sort((a, b) => a - b);
+  if (!known.length) throw Error("The C# toolchain table is empty.");
+  if (sdkMajor < known[0]) throw Error("C# for Orca needs the .NET " + known[0] + " SDK or later. Found " + sdkVersion2 + ".");
+  const knownMajor = known.filter((major) => major <= sdkMajor).at(-1);
+  return {
+    sdkMajor,
+    sdkVersion: sdkVersion2,
+    knownMajor,
+    bestEffort: sdkMajor > knownMajor,
+    framework: "net" + sdkMajor + ".0",
+    csharpLs: table[knownMajor],
+    csharpLsFramework: "net" + knownMajor + ".0"
+  };
+}
+
+// src/worker/dotnet.mjs
 var run = promisify(execFile);
 var executable = process.platform === "win32" ? "dotnet.exe" : "dotnet";
 var configuredPath = "";
@@ -6078,14 +6100,17 @@ async function choose(root) {
   if (!candidates2.length) {
     throw Error(configuredPath ? "The .NET CLI path in C# settings does not exist: " + configuredPath : "Install the .NET 10 SDK or later. No dotnet executable was found on PATH or in the standard install folders.");
   }
-  let first;
+  let first, unsupported;
   for (const exe of candidates2) {
     try {
-      return describe(exe, await sdkVersion(exe, root));
+      const dotnet = describe(exe, await sdkVersion(exe, root));
+      if (dotnet.sdkMajor >= oldestSdkMajor) return dotnet;
+      unsupported ??= dotnet;
     } catch (error) {
       first ??= (error.stderr || error.stdout || error.message).trim();
     }
   }
+  if (unsupported) return unsupported;
   throw Error(first.slice(0, 4e3) + "\n\nChecked: " + candidates2.join(", "));
 }
 function sdkScope(dir) {
@@ -6126,27 +6151,6 @@ import { existsSync as existsSync2 } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os2 from "node:os";
 import path2 from "node:path";
-
-// src/worker/toolchain.mjs
-function selectToolchain(table, sdkVersion2) {
-  const sdkMajor = Number(/^(\d+)\./.exec(sdkVersion2 || "")?.[1]);
-  if (!Number.isSafeInteger(sdkMajor)) throw Error("Unrecognized .NET SDK version: " + sdkVersion2);
-  const known = Object.keys(table).map(Number).filter(Number.isSafeInteger).sort((a, b) => a - b);
-  if (!known.length) throw Error("The C# toolchain table is empty.");
-  if (sdkMajor < known[0]) throw Error("C# for Orca needs the .NET " + known[0] + " SDK or later. Found " + sdkVersion2 + ".");
-  const knownMajor = known.filter((major) => major <= sdkMajor).at(-1);
-  return {
-    sdkMajor,
-    sdkVersion: sdkVersion2,
-    knownMajor,
-    bestEffort: sdkMajor > knownMajor,
-    framework: "net" + sdkMajor + ".0",
-    csharpLs: table[knownMajor],
-    csharpLsFramework: "net" + knownMajor + ".0"
-  };
-}
-
-// src/worker/helpers.mjs
 var helperSources = /\.(?:fs|fsproj|cs|csproj)$|^toolchains\.json$/i;
 var unusedAfter = 30 * 24 * 60 * 60 * 1e3;
 var abandonedBuildAfter = 60 * 60 * 1e3;
@@ -6241,14 +6245,16 @@ async function pruneHelpers(parent, keep, now = Date.now()) {
       });
   }
 }
+var prebuiltDirectory = (source) => path2.join(source, "prebuilt");
 async function prebuilt(source, dotnet) {
-  const toolchain = await readToolchain(source);
-  if (toolchain.sdkMajor !== dotnet.sdkMajor)
-    throw Error("These C# helpers were built for .NET " + toolchain.sdkMajor + ", but " + dotnet.exe + " uses .NET SDK " + dotnet.sdkVersion + " here. Rebuild C# for Orca with npm run build for .NET " + dotnet.sdkMajor + ".");
-  return { dir: source, toolchain };
+  const dir = prebuiltDirectory(source);
+  if (!existsSync2(path2.join(dir, "Orca.Roslyn.dll"))) return null;
+  const toolchain = await readToolchain(dir);
+  return toolchain.sdkMajor === dotnet.sdkMajor ? { dir, toolchain } : null;
 }
 async function prepare(source, dotnet, parent) {
-  if (existsSync2(path2.join(source, "Orca.Roslyn.dll"))) return prebuilt(source, dotnet);
+  const shipped = await prebuilt(source, dotnet);
+  if (shipped) return shipped;
   const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
   const toolchain = selectToolchain(table, dotnet.sdkVersion);
   const name = (await sourceHash(source)).slice(0, 12) + "-net" + toolchain.sdkMajor;
@@ -6280,7 +6286,6 @@ function expectedToolchain(source, dotnet) {
   const key = JSON.stringify([source, dotnet.exe, dotnet.sdkMajor]);
   if (!expected.has(key)) {
     expected.set(key, (async () => {
-      if (existsSync2(path2.join(source, "Orca.Roslyn.dll"))) return readToolchain(source);
       const table = JSON.parse(await readFile(path2.join(source, "toolchains.json"), "utf8"));
       return selectToolchain(table, dotnet.sdkVersion);
     })().catch((error) => {

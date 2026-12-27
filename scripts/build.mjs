@@ -3,7 +3,7 @@ import { csharpParser } from './csharp-parser.mjs'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { buildHelpers } from '../src/worker/helpers.mjs'
+import { buildHelpers, prebuiltDirectory } from '../src/worker/helpers.mjs'
 import { dotnetFor } from '../src/worker/dotnet.mjs'
 
 const shared = { bundle: true, metafile: true, legalComments: 'eof' }
@@ -33,8 +33,10 @@ await mkdir(path.join(out, 'editor'), { recursive: true })
 await mkdir(path.join(out, 'panel'), { recursive: true })
 const artifacts = await mkdtemp(path.join(os.tmpdir(), 'orca-csharp-build-'))
 try {
-  await rm(path.join(out, 'server'), { recursive: true, force: true })
-  await buildHelpers(path.resolve('server'), path.resolve(out, 'server'), artifacts, await dotnetFor(path.resolve('server')))
+  const server = path.resolve(out, 'server')
+  await rm(server, { recursive: true, force: true })
+  await cp('server', server, { recursive: true, filter: file => !['bin', 'obj'].includes(path.basename(file)) })
+  await buildHelpers(path.resolve('server'), prebuiltDirectory(server), artifacts, await dotnetFor(path.resolve('server')))
 } finally {
   await rm(artifacts, { recursive: true, force: true })
 }
@@ -78,7 +80,7 @@ const packages = new Set(
 const notices = [
   await readFile('server/CSHARP-LS-LICENSE.txt', 'utf8'),
   'Microsoft.VisualStudio.SolutionPersistence\n' + await readFile('server/SolutionTree/LICENSE.txt', 'utf8'),
-  await readFile(path.join(out, 'server/tree/SolutionPersistence-NOTICE.txt'), 'utf8'),
+  await readFile(path.join(out, 'server/prebuilt/tree/SolutionPersistence-NOTICE.txt'), 'utf8'),
 ]
 for (const pkg of [...packages].sort()) {
   const license = (await readdir(pkg)).find((f) => /^licen[cs]e(\.|$)/i.test(f))

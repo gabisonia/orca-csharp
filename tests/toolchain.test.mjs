@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
-import { selectToolchain } from '../src/worker/toolchain.mjs'
-import { expectedToolchain, forgetHelpers, pruneHelpers, sourceHash, summarizeBuildOutput } from '../src/worker/helpers.mjs'
-import { dotnetCandidates, dotnetEnvironment, dotnetFor, forgetDotnet } from '../src/worker/dotnet.mjs'
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
+import { oldestSdkMajor, selectToolchain } from '../src/worker/toolchain.mjs'
+import { expectedToolchain, forgetHelpers, helperDirectory, prebuiltDirectory, pruneHelpers, sourceHash, summarizeBuildOutput } from '../src/worker/helpers.mjs'
+import { configureDotnet, dotnetCandidates, dotnetEnvironment, dotnetFor, forgetDotnet } from '../src/worker/dotnet.mjs'
 
 const table = JSON.parse(await readFile(new URL('../server/toolchains.json', import.meta.url), 'utf8'))
 
@@ -31,6 +31,7 @@ test('a newer SDK reuses the newest language server and builds helpers for itsel
 
 test('an SDK older than every toolchain is rejected with the minimum version', () => {
   assert.throws(() => selectToolchain(table, '9.0.300'), /needs the \.NET 10 SDK or later\. Found 9\.0\.300/)
+  assert.equal(oldestSdkMajor, Math.min(...Object.keys(table).map(Number)))
   assert.throws(() => selectToolchain(table, 'not a version'), /Unrecognized \.NET SDK version/)
 })
 
@@ -142,4 +143,52 @@ test('a folder uses the first install that resolves its nearest global.json and 
   assert.equal((await dotnetFor(workspace)).globalJson, null)
   await assert.rejects(dotnetFor(nested), error =>
     /A compatible \.NET SDK was not found/.test(error.message) && error.message.includes('Checked: ' + path.join(broken, 'dotnet')))
+})
+
+test('discovery skips an unsupported SDK unless a setting or global.json selects it', async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-dotnet-unsupported-')))
+  const savedPath = process.env.PATH
+  t.after(async () => {
+    process.env.PATH = savedPath
+    configureDotnet('')
+    forgetDotnet()
+    await rm(root, { recursive: true, force: true })
+  })
+  const real = await dotnetFor(root)
+  const old = path.join(root, 'old'), stub = path.join(old, 'dotnet')
+  await mkdir(old)
+  await writeFile(stub, '#!/bin/sh\necho 9.0.100\n', { mode: 0o755 })
+  process.env.PATH = old + path.delimiter + savedPath
+  forgetDotnet()
+  const workspace = path.join(root, 'workspace'), pinned = path.join(workspace, 'Pinned')
+  await mkdir(pinned, { recursive: true })
+  assert.equal((await dotnetFor(workspace)).exe, real.exe)
+
+  await writeFile(path.join(pinned, 'global.json'), '{ "sdk": { "version": "9.0.100", "rollForward": "disable" } }')
+  const selected = await dotnetFor(pinned)
+  assert.deepEqual([selected.exe, selected.sdkVersion], [stub, '9.0.100'])
+  assert.throws(() => selectToolchain(table, selected.sdkVersion), /needs the \.NET 10 SDK or later\. Found 9\.0\.100/)
+
+  configureDotnet(stub)
+  assert.equal((await dotnetFor(workspace)).sdkVersion, '9.0.100')
+})
+
+test('a package built for another SDK major builds matching helpers from its own sources', { timeout: 240000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-helper-major-')))
+  t.after(async () => {
+    forgetHelpers()
+    await rm(root, { recursive: true, force: true })
+  })
+  const source = path.join(root, 'server'), cache = path.join(root, 'cache'), dotnet = await dotnetFor(root)
+  await cp(new URL('../dist/csharp/server/', import.meta.url), source, { recursive: true })
+  const shipped = path.join(prebuiltDirectory(source), 'toolchain.json')
+  const toolchain = JSON.parse(await readFile(shipped, 'utf8'))
+  assert.equal((await helperDirectory(source, dotnet, cache)).dir, prebuiltDirectory(source))
+  forgetHelpers()
+  await writeFile(shipped, JSON.stringify({ ...toolchain, sdkMajor: toolchain.sdkMajor + 1 }))
+  const built = await helperDirectory(source, dotnet, cache)
+  assert.equal(path.dirname(built.dir), cache)
+  assert.equal(built.toolchain.sdkMajor, dotnet.sdkMajor)
+  assert.deepEqual((await readdir(built.dir)).filter(name => ['Orca.Roslyn.dll', 'hotreload', 'tree'].includes(name)).sort(),
+    ['Orca.Roslyn.dll', 'hotreload', 'tree'])
 })

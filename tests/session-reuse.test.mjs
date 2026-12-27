@@ -11,7 +11,7 @@ import { dotnet, framework } from './framework.mjs'
 
 
 const serverDir = fileURLToPath(new URL('../dist/csharp/server/', import.meta.url))
-const toolchain = JSON.parse(await readFile(path.join(serverDir, 'toolchain.json'), 'utf8'))
+const toolchain = JSON.parse(await readFile(path.join(serverDir, 'prebuilt/toolchain.json'), 'utf8'))
 const restoresOnLoad = toolchain.csharpLs.localeCompare('0.29.0', undefined, { numeric: true }) >= 0
 const workspaceId = 'local'
 const projectXml = items => '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>' + framework + '</TargetFramework></PropertyGroup><ItemGroup>' + items + '</ItemGroup></Project>'
