@@ -5,6 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
+import { selectToolchain } from '../src/worker/toolchain.mjs'
 import { copyFixture, dotnet, framework, sdk } from './framework.mjs'
 
 
@@ -231,7 +232,7 @@ test(
     failProjectLoad = new Promise(resolve => { finishProjectLoad = resolve })
     // The community package builds its helpers on first use, within the panel's 120s request timeout.
     if (packageDir) await item('App').waitFor({ timeout: 120000 })
-    const built = JSON.parse(await readFile(path.join(server, 'toolchain.json'), 'utf8'))
+    const built = selectToolchain(JSON.parse(await readFile(path.join(server, 'toolchains.json'), 'utf8')), sdk.sdkVersion)
     const install = '.NET SDK ' + sdk.sdkVersion + ' · ' + sdk.exe
     await panel.locator('#toolchain:not([hidden])').waitFor()
     assert.equal(await panel.locator('#toolchain').textContent(), built.bestEffort

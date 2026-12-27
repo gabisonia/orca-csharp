@@ -1,3 +1,5 @@
+export const oldestSdkMajor = 10
+
 // csharp-ls ships for one .NET major per release, so each SDK major maps to the
 // language server built for it. An SDK newer than every entry reuses the newest one.
 export function selectToolchain(table, sdkVersion) {

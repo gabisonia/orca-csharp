@@ -96,16 +96,20 @@ export async function pruneHelpers(parent, keep, now = Date.now()) {
   }
 }
 
+// The development package ships helpers for its build SDK beside the sources. Other SDK
+// majors build those sources into the user cache, as a directory install does.
+export const prebuiltDirectory = source => path.join(source, 'prebuilt')
+
 async function prebuilt(source, dotnet) {
-  const toolchain = await readToolchain(source)
-  if (toolchain.sdkMajor !== dotnet.sdkMajor)
-    throw Error('These C# helpers were built for .NET ' + toolchain.sdkMajor + ', but ' + dotnet.exe +
-      ' uses .NET SDK ' + dotnet.sdkVersion + ' here. Rebuild C# for Orca with npm run build for .NET ' + dotnet.sdkMajor + '.')
-  return { dir: source, toolchain }
+  const dir = prebuiltDirectory(source)
+  if (!existsSync(path.join(dir, 'Orca.Roslyn.dll'))) return null
+  const toolchain = await readToolchain(dir)
+  return toolchain.sdkMajor === dotnet.sdkMajor ? { dir, toolchain } : null
 }
 
 async function prepare(source, dotnet, parent) {
-  if (existsSync(path.join(source, 'Orca.Roslyn.dll'))) return prebuilt(source, dotnet)
+  const shipped = await prebuilt(source, dotnet)
+  if (shipped) return shipped
   const table = JSON.parse(await readFile(path.join(source, 'toolchains.json'), 'utf8'))
   const toolchain = selectToolchain(table, dotnet.sdkVersion)
   const name = (await sourceHash(source)).slice(0, 12) + '-net' + toolchain.sdkMajor
@@ -140,7 +144,6 @@ export function expectedToolchain(source, dotnet) {
   const key = JSON.stringify([source, dotnet.exe, dotnet.sdkMajor])
   if (!expected.has(key)) {
     expected.set(key, (async () => {
-      if (existsSync(path.join(source, 'Orca.Roslyn.dll'))) return readToolchain(source)
       const table = JSON.parse(await readFile(path.join(source, 'toolchains.json'), 'utf8'))
       return selectToolchain(table, dotnet.sdkVersion)
     })().catch(error => {
