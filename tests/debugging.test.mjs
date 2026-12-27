@@ -6,12 +6,13 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { debugAdapter } from '../src/worker/debug-adapter.mjs'
 import { managedDebugging } from '../src/worker/debugging.mjs'
+import { framework } from './framework.mjs'
 
 test('F5 stops in a managed API, inspects locals, steps and restarts', { skip: !process.env.ORCA_NETCOREDBG, timeout: 90000 }, async t => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-debug-')))
   t.after(() => rm(root, { force: true, recursive: true }))
   const project = 'Api.csproj', file = path.join(root, 'Program.cs'), ws = { id: 'local', root }
-  await writeFile(path.join(root, project), '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>')
+  await writeFile(path.join(root, project), '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>' + framework + '</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>')
   const source = [
     'var app = WebApplication.CreateBuilder(args).Build();',
     'app.MapGet("/read/{id:int}", (int id) => Read(id)); app.MapGet("/pid", () => Environment.ProcessId);',

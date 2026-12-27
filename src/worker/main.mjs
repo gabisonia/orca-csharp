@@ -4,7 +4,8 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   candidates,
-  dotnet,
+  dotnetFor,
+  targetFolder,
   inside,
   resolveFile,
   run,
@@ -21,11 +22,16 @@ import { managedDebugging } from './debugging.mjs'
 import { projectTasks } from './tasks.mjs'
 import { renameService } from './rename.mjs'
 import { Roslyn } from './roslyn.mjs'
+import { configureDotnet, forgetDotnet } from './dotnet.mjs'
+import { expectedToolchain, forgetHelpers, helperDirectory } from './helpers.mjs'
 export { Roslyn }
 
 const navigation = new Set(['definition', 'implementation', 'references'])
 const methods = new Set([...navigation, 'hover', 'signatureHelp', 'completion', 'diagnostic', 'semanticTokens/range', 'inlayHint', 'referenceCounts', 'testDeclarations', 'codeAction', 'documentSymbol', 'formatting'])
 const toolDir = fileURLToPath(new URL('./server/', import.meta.url))
+const warnedToolchains = new Set()
+const bestEffortNotice = toolchain => 'Running the .NET ' + toolchain.knownMajor + ' language service on .NET ' +
+  toolchain.sdkMajor + '. Update C# for Orca for full support.'
 let shutdown
 
 export function createWorker(orca, serverDir = toolDir, startServer = (options) => new Roslyn(options)) {
@@ -48,11 +54,32 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (!indexes.has(ws.root)) {
       indexes.set(ws.root, workspaceIndex(ws.root, changes => {
         refreshRestored(ws, changes).catch(error => orca.log(error.message))
-      }))
+      }, () => dotnetChanged(ws.root)))
     }
     return indexes.get(ws.root)
   }
   let stopped = false
+  const settingsReady = (async () => {
+    if (!orca.settings) return
+    configureDotnet(await orca.settings.get('dotnetPath'))
+    orca.settings.onDidChange?.(({ key: name }) => {
+      if (name !== 'dotnetPath') return
+      orca.settings.get('dotnetPath').then(value => {
+        if (configureDotnet(value)) dotnetChanged()
+      }).catch(error => orca.log(error.message))
+    })
+  })().catch(error => orca.log('Could not read C# settings: ' + error.message))
+  function dotnetChanged(root) {
+    forgetDotnet()
+    forgetHelpers()
+    for (const [group, server] of servers) {
+      if (root !== undefined && server.root !== root) continue
+      server.restored = true
+      for (const tab of tabs.values()) if (tab.group === group) post(tab, 'refresh', {})
+    }
+    for (const explorer of explorers.values())
+      if (root === undefined || explorer.ws.root === root) post(explorer, 'toolchainChanged', { workspaceId: explorer.ws.id })
+  }
   const key = (...parts) => JSON.stringify(parts)
   function post(tab, event, data) {
     const route = editorRoutes.get(tab.id)
@@ -60,12 +87,18 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
       { panel: route?.panel ?? tab.id })
   }
   async function workspace(workspaceId) {
+    await settingsReady
     const id = workspaceId ?? (await orca.host.call('workspace.readContext'))?.workspaceId
     const { workspaces } = await orca.host.call('workspace.list')
     const ws = workspaces.find((w) => w.id === id)
     if (!ws || (ws.hostId && ws.hostId !== 'local'))
       throw Error('Open a local Orca workspace to connect Roslyn.')
     return { id: ws.id, name: ws.name, root: await realpath(ws.path) }
+  }
+  async function loadedAfterWrites(server, files) {
+    if (!server.selfRestoredAt || !files.length) return false
+    const written = await Promise.all(files.map(file => stat(file).then(info => info.mtimeMs, () => Infinity)))
+    return written.every(time => time <= server.selfRestoredAt)
   }
   async function refreshRestored(ws, { assets, targets }) {
     if (stopped) return
@@ -104,6 +137,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         }
       }
       if (!affected || stopped || servers.get(group) !== server || server.restored) return
+      if (!targets.includes(server.target) && await loadedAfterWrites(server, assets)) return
       server.restored = true
       for (const tab of tabs.values()) if (tab.group === group) post(tab, 'refresh', {})
     }))
@@ -241,7 +275,7 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
         if (name === 'close') editorRoutes.delete(id)
         return { value: value ?? null }
       } catch (e) {
-        return { error: e.message || String(e), ...(e.code === 'unbound' ? { code: e.code } : {}) }
+        return { error: (e.message || String(e)).slice(0, 16384), ...(e.code === 'unbound' ? { code: e.code } : {}) }
       }
     })
   packageManagement({ register, workspace, explorers, indexFor })
@@ -279,7 +313,18 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     if (layoutRequests.get(ws.id) !== snapshot) throw Error('Solution Explorer was refreshed.')
     explorers.set(ws.id, snapshot)
     const tree = treeStates.get(key(ws.id, snapshot.solution))
+    const dotnet = await dotnetFor(snapshot.solution ? targetFolder(ws.root, snapshot.solution) : ws.root)
+    const toolchain = await expectedToolchain(serverDir, dotnet)
+    if (toolchain.bestEffort && !warnedToolchains.has(toolchain.sdkMajor)) {
+      warnedToolchains.add(toolchain.sdkMajor)
+      orca.log(bestEffortNotice(toolchain))
+    }
     return {
+      dotnet: { path: dotnet.exe, sdkVersion: dotnet.sdkVersion },
+      toolchain: {
+        sdkMajor: toolchain.sdkMajor, knownMajor: toolchain.knownMajor, bestEffort: toolchain.bestEffort,
+        ...(toolchain.bestEffort ? { notice: bestEffortNotice(toolchain) } : {}),
+      },
       activeFile: activeFile(ws),
       tree: tree ? { selected: tree.selected, expanded: [...tree.expanded] } : null,
       workspaceId: ws.id,
@@ -901,11 +946,16 @@ export function createWorker(orca, serverDir = toolDir, startServer = (options) 
     const tab = binding(id)
     return openFile(tab.ws, rel, range, { target: tab.target })
   })
-  register('restore', () =>
-    run(dotnet(), ['tool', 'restore', '--tool-manifest', path.join(serverDir, 'dotnet-tools.json')], {
-      cwd: serverDir,
-    }).then(() => true),
-  )
+  register('restore', async (_, id) => {
+    const tab = tabs.get(id) || previews.get(id)
+    const ws = tab?.ws ?? await workspace()
+    const dotnet = await dotnetFor(tab?.target ? targetFolder(ws.root, tab.target) : ws.root)
+    const { dir } = await helperDirectory(serverDir, dotnet)
+    await run(dotnet.exe, ['tool', 'restore', '--tool-manifest', path.join(dir, 'dotnet-tools.json')], {
+      cwd: dir, env: dotnet.env(),
+    })
+    return true
+  })
   function expireLease(id, tab) {
     tab.expiry = setTimeout(() => {
       if (previews.get(id) === tab) releasePreview(id)
