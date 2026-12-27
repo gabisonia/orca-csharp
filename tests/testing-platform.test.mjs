@@ -54,7 +54,7 @@ for (const fixture of fixtures) {
     assert.equal(discovered.state, 'passed', discovered.output)
     assert.deepEqual(discovered.rows.map(row => row.name), names)
 
-    const one = await finish(await start('test', { test: 'Demo.Checks.Works' }))
+    const one = await finish(await start('test', { test: discovered.rows.find(row => row.name === 'Demo.Checks.Works').id }))
     assert.equal(one.state, 'passed', one.output)
     assert.deepEqual(one.rows.map(row => [row.name, row.outcome]), [['Demo.Checks.Works', 'Passed']])
 
@@ -69,7 +69,7 @@ for (const fixture of fixtures) {
     assert.equal(failed.outcome, fixture.failure)
     assert.match(failed.detail, /expected-test-message/)
     assert.equal(failed.located, true)
-    await call('openTestFailure', { workspaceId: ws.id, project: target, name: 'Demo.Checks.Fails' })
+    await call('openTestFailure', { workspaceId: ws.id, project: target, test: failed.id })
     const checks = path.join(fixture.name, 'Checks.cs')
     const failsLine = (await readFile(path.join(root, checks), 'utf8')).split('\n').findIndex(line => line.includes('Fails()'))
     assert.deepEqual([opened[0][1], opened[0][2].start.line], [checks, failsLine])
@@ -94,17 +94,80 @@ for (const fixture of fixtures) {
   })
 }
 
-test('a multi-targeted test project still runs through Microsoft.Testing.Platform', { timeout: 240000 }, async t => {
-  const { root, target, start, finish, common } = await workspaceFor(t, 'TUnit')
-  t.after(projectTasks(common))
+// Roll forward so the older framework's build runs on the SDK's own runtime.
+async function multiTarget(root, target) {
   for (const project of [path.join(root, target), path.join(root, 'Library/Library.csproj')])
     await writeFile(project, (await readFile(project, 'utf8')).replace('<TargetFramework>' + framework + '</TargetFramework>',
-      '<TargetFrameworks>' + framework + ';' + previousFramework + '</TargetFrameworks>'))
+      '<TargetFrameworks>' + framework + ';' + previousFramework + '</TargetFrameworks><RollForward>Major</RollForward>'))
+}
+
+test('a multi-targeted test project runs and reports every framework', { timeout: 240000 }, async t => {
+  const { root, target, start, finish, common } = await workspaceFor(t, 'TUnit')
+  t.after(projectTasks(common))
+  await multiTarget(root, target)
+  const older = previousFramework.toUpperCase().replace('.', '_')
+  await writeFile(path.join(root, 'TUnit/Checks.cs'), 'using TUnit.Core;\nnamespace Demo;\npublic class Checks\n{\n    [Test] public void Works() {\n' +
+    '#if ' + older + '\n        throw new System.Exception("older-framework-only");\n#endif\n    }\n' +
+    '#if ' + older + '\n    [Test] public void Older() => Calculator.Add(1, 1);\n#endif\n}\n')
   await dotnet(['restore', target], { cwd: root })
+  const shown = rows => rows.map(row => [row.name, row.framework, row.outcome].filter(Boolean).join(' ')).sort()
+
   const discovered = await finish(await start('discover'))
   assert.equal(discovered.state, 'passed', discovered.output)
   assert.doesNotMatch(discovered.output, /The following Tests are available/)
-  assert.deepEqual(discovered.rows.map(row => row.name), names)
+  assert.deepEqual(shown(discovered.rows), ['Demo.Checks.Older ' + previousFramework,
+    'Demo.Checks.Works ' + previousFramework, 'Demo.Checks.Works ' + framework].sort())
+
+  const all = await finish(await start('test'))
+  assert.equal(all.state, 'failed', all.output)
+  assert.deepEqual(shown(all.rows), ['Demo.Checks.Older ' + previousFramework + ' Passed',
+    'Demo.Checks.Works ' + previousFramework + ' Error', 'Demo.Checks.Works ' + framework + ' Passed'].sort())
+
+  for (const [name, outcome, state] of [[framework, 'Passed', 'passed'], [previousFramework, 'Error', 'failed']]) {
+    const row = discovered.rows.find(row => row.name === 'Demo.Checks.Works' && row.framework === name)
+    const one = await finish(await start('test', { test: row.id }))
+    assert.equal(one.state, state, one.output)
+    assert.deepEqual(shown(one.rows), ['Demo.Checks.Works ' + name + ' ' + outcome])
+  }
+  const gutter = await finish(await start('test', { methods: ['Demo.Checks.Older'] }))
+  assert.equal(gutter.state, 'passed', gutter.output)
+  assert.deepEqual(shown(gutter.rows), ['Demo.Checks.Older ' + previousFramework + ' Passed'])
+})
+
+test('a framework whose test application cannot start fails the project run', { timeout: 240000 }, async t => {
+  const { root, target, start, finish, common } = await workspaceFor(t, 'MSTestSdk')
+  t.after(projectTasks(common))
+  await multiTarget(root, target)
+  await writeFile(path.join(root, 'MSTestSdk/Checks.cs'), 'using Microsoft.VisualStudio.TestTools.UnitTesting;\n[TestClass] public class Checks {\n' +
+    '[TestMethod] public void Works() {} }\n#if ' + previousFramework.toUpperCase().replace('.', '_') +
+    '\nstatic class Stop { [System.Runtime.CompilerServices.ModuleInitializer] internal static void Now() => System.Environment.Exit(3); }\n#endif\n')
+  const run = await finish(await start('test'))
+  assert.equal(run.state, 'failed', run.output)
+  assert.match(run.output, new RegExp(previousFramework.replace('.', '\\.') + ': The test application stopped before it connected'))
+  assert.deepEqual(run.rows.map(row => [row.name, row.framework, row.outcome]), [['Checks.Works', framework, 'Passed']])
+})
+
+test('tests with the same display name are selected independently', { timeout: 240000 }, async t => {
+  const { root, ws, target, call, start, finish, opened, common } = await workspaceFor(t, 'MSTestSdk')
+  t.after(projectTasks(common))
+  const source = ['using Microsoft.VisualStudio.TestTools.UnitTesting;', '[TestClass] public class Checks {',
+    '[TestMethod(DisplayName = "same")] public void First() => Assert.Fail("first-failed");',
+    '[TestMethod(DisplayName = "same")] public void Second() {}', '}']
+  await writeFile(path.join(root, 'MSTestSdk/Checks.cs'), source.join('\n'))
+  const discovered = await finish(await start('discover'))
+  assert.deepEqual(discovered.rows.map(row => row.name), ['Checks.same', 'Checks.same'], discovered.output)
+  const outcomes = []
+  for (const { id } of discovered.rows) {
+    const one = await finish(await start('test', { test: id }))
+    assert.deepEqual(one.rows.map(row => row.id), [id], one.output)
+    outcomes.push(one.rows[0].outcome)
+  }
+  assert.deepEqual(outcomes.sort(), ['Failed', 'Passed'])
+  const all = await finish(await start('test'))
+  assert.deepEqual(all.rows.map(row => row.id).sort(), discovered.rows.map(row => row.id).sort())
+  const failed = all.rows.find(row => row.outcome === 'Failed')
+  await call('openTestFailure', { workspaceId: ws.id, project: target, test: failed.id })
+  assert.equal(opened[0][2].start.line, 2)
 })
 
 test('cancelling a test run stops it while the project is still being inspected', { timeout: 240000 }, async t => {

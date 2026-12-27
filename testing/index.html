@@ -307,13 +307,14 @@ function render() {
       const qualified = row.name.split("(")[0], owner = qualified.slice(0, qualified.lastIndexOf(".")) || "Tests";
       if (!classes.has(owner)) classes.set(owner, group(owner, node));
       const parent = classes.get(owner);
-      button(parent, (row.outcome ? row.outcome + " \xB7 " : "") + row.name, () => execute("test", project, row.name));
-      button(parent, "Debug", () => execute("debugTest", project, row.name)).title = "Debug " + row.name;
+      const label = row.name + (row.framework ? " \xB7 " + row.framework : "");
+      button(parent, (row.outcome ? row.outcome + " \xB7 " : "") + label, () => execute("test", project, row.id));
+      button(parent, "Debug", () => execute("debugTest", project, row.id)).title = "Debug " + label;
       if (row.detail) {
         const detail = document.createElement("pre");
         detail.textContent = row.detail;
         parent.append(detail);
-        if (row.located) button(parent, "Open failure location", () => request("openTestFailure", { workspaceId, project, name: row.name }));
+        if (row.located) button(parent, "Open failure location", () => request("openTestFailure", { workspaceId, project, test: row.id }));
       }
     }
   }
@@ -347,13 +348,13 @@ function controls() {
   projects.disabled = busy;
   for (const id of ["discover", "discover-workspace", "run", "coverage"]) document.getElementById(id).disabled = busy || !projects.length;
 }
-async function run(action, project, name, current) {
+async function run(action, project, test, current) {
   if (action === "coverage") document.querySelector("#coverage-report").replaceChildren();
-  const result = await start(action, project, name ? { test: name } : {});
+  const result = await start(action, project, test ? { test } : {});
   if (!result || current !== generation) return;
   const rows = action === "discover" ? /* @__PURE__ */ new Map() : results.get(project) || /* @__PURE__ */ new Map();
   for (let offset = 0; offset < result.testCount; offset += 10) {
-    for (const row of await request("testRows", { token: result.token, offset })) rows.set(row.name, row);
+    for (const row of await request("testRows", { token: result.token, offset })) rows.set(row.id, row);
     if (current !== generation) return;
   }
   if (action === "coverage") await coverageReport();
@@ -362,13 +363,13 @@ async function run(action, project, name, current) {
   status.textContent = result.testCount + (action === "discover" ? " tests discovered" : " test results");
   return result;
 }
-async function execute(action, project = projects.value, name) {
+async function execute(action, project = projects.value, test) {
   if (busy) return;
   busy = true;
   controls();
   const current = generation;
   try {
-    if (action !== "workspace") return await run(action, project, name, current);
+    if (action !== "workspace") return await run(action, project, test, current);
     const inventory = await request("workspaceTestProjects");
     if (workspaceId !== inventory.workspaceId || current !== generation) return;
     results.clear();

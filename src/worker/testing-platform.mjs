@@ -25,7 +25,12 @@ export function testingPlatformName(node) {
   return readable + '.' + (prefix ? display.slice(prefix.length) : display)
 }
 
-export function testingPlatformRow(node) {
+// Display names can repeat, and a multi-targeted project runs each test once per framework.
+export function testingPlatformId(node, framework) {
+  return framework ? framework + ' ' + node.uid : node.uid
+}
+
+export function testingPlatformRow(node, framework) {
   const state = node['execution-state']
   const detail = [...new Set([
     node['error.message'],
@@ -37,7 +42,9 @@ export function testingPlatformRow(node) {
   ].filter(Boolean))].join('\n').slice(0, 4000)
   const file = node['location.file'], line = node['location.line-start']
   return {
+    id: testingPlatformId(node, framework),
     name: testingPlatformName(node),
+    ...(framework ? { framework } : {}),
     ...(outcomes[state] ? { outcome: outcomes[state] } : {}),
     detail,
     ...(file && Number.isSafeInteger(line) ? { location: { file, line: line - 1 } } : {}),
@@ -113,7 +120,8 @@ export async function runTestingPlatform({ dotnet, targetPath, method, tests, ar
     } catch (error) { choose.reject(error) }
   })
   try {
-    child = spawn(dotnet.exe, ['exec', targetPath, '--server', 'jsonrpc', '--client-host', '127.0.0.1',
+    const [command, ...prefix] = path.extname(targetPath) === '.exe' ? [targetPath] : [dotnet.exe, 'exec', targetPath]
+    child = spawn(command, [...prefix, '--server', 'jsonrpc', '--client-host', '127.0.0.1',
       '--client-port', String(server.address().port), '--no-banner', ...args], {
       cwd: path.dirname(targetPath), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
       detached: process.platform !== 'win32', env: dotnet.env({ DOTNET_CLI_UI_LANGUAGE: 'en-US' }),

@@ -8346,7 +8346,10 @@ function testingPlatformName(node) {
   const prefix = [type + ".", readable + "."].find((start) => display.startsWith(start));
   return readable + "." + (prefix ? display.slice(prefix.length) : display);
 }
-function testingPlatformRow(node) {
+function testingPlatformId(node, framework) {
+  return framework ? framework + " " + node.uid : node.uid;
+}
+function testingPlatformRow(node, framework) {
   const state = node["execution-state"];
   const detail = [...new Set([
     node["error.message"],
@@ -8358,7 +8361,9 @@ function testingPlatformRow(node) {
   ].filter(Boolean))].join("\n").slice(0, 4e3);
   const file = node["location.file"], line = node["location.line-start"];
   return {
+    id: testingPlatformId(node, framework),
     name: testingPlatformName(node),
+    ...framework ? { framework } : {},
     ...outcomes[state] ? { outcome: outcomes[state] } : {},
     detail,
     ...file && Number.isSafeInteger(line) ? { location: { file, line: line - 1 } } : {}
@@ -8431,9 +8436,9 @@ async function runTestingPlatform({ dotnet, targetPath, method, tests, args = []
     }
   });
   try {
-    child = spawn4(dotnet.exe, [
-      "exec",
-      targetPath,
+    const [command, ...prefix] = path13.extname(targetPath) === ".exe" ? [targetPath] : [dotnet.exe, "exec", targetPath];
+    child = spawn4(command, [
+      ...prefix,
       "--server",
       "jsonrpc",
       "--client-host",
@@ -8522,8 +8527,9 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
   function recordResults(ws, target, key, rows) {
     const known = discoveries.get(key) || /* @__PURE__ */ new Set();
     for (const row of rows) {
-      known.add(row.name);
-      const failureKey = JSON.stringify([ws.id, target, row.name]);
+      row.id ??= row.name;
+      known.add(row.id);
+      const failureKey = JSON.stringify([ws.id, target, row.id]);
       const source = row.detail.match(/ in ([^\n]+):line (\d+)/);
       const location = source ? { file: source[1], line: Number(source[2]) - 1 } : ["Failed", "Error", "Timeout"].includes(row.outcome) ? row.location : null;
       delete row.location;
@@ -8559,85 +8565,113 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
   async function stamp(...files) {
     return (await Promise.all(files.map((file) => file ? stat3(file).then((info) => info.mtimeMs, () => 0) : 0))).join(":");
   }
-  async function testingPlatformTarget(run2, dotnet, file, folder, append) {
+  async function testingPlatformTargets(run2, dotnet, file, folder, append) {
     const cached = platformTargets.get(file);
-    if (cached && cached.stamp === await stamp(file, cached.assets)) return cached.targetPath;
-    const query = async (framework2) => JSON.parse(await capture(run2, dotnet, folder, [
+    if (cached && cached.stamp === await stamp(file, cached.assets)) return cached.targets;
+    const query = async (framework) => JSON.parse(await capture(run2, dotnet, folder, [
       "msbuild",
       file,
       "-nologo",
-      "-getProperty:IsTestingPlatformApplication,TargetPath,ProjectAssetsFile,TargetFrameworks",
-      ...framework2 ? ["-property:TargetFramework=" + framework2] : []
+      "-getProperty:IsTestingPlatformApplication,IsTestProject,TargetPath,ProjectAssetsFile,TargetFrameworks",
+      ...framework ? ["-property:TargetFramework=" + framework] : []
     ], append)).Properties;
     let properties = await query();
-    const framework = properties.TargetFrameworks.split(";").map((name) => name.trim()).find(Boolean);
-    if (framework) properties = await query(framework);
-    if (!enabled(properties.IsTestingPlatformApplication) && !existsSync5(properties.ProjectAssetsFile)) {
-      await capture(run2, dotnet, folder, ["restore", file], append, { echo: true });
-      properties = await query(framework);
+    const frameworks = [...new Set(properties.TargetFrameworks.split(";").map((name) => name.trim()).filter(Boolean))];
+    const targets = [];
+    for (const framework of frameworks.length ? frameworks : [void 0]) {
+      if (framework) properties = await query(framework);
+      if (!enabled(properties.IsTestingPlatformApplication) && !existsSync5(properties.ProjectAssetsFile)) {
+        await capture(run2, dotnet, folder, ["restore", file], append, { echo: true });
+        properties = await query(framework);
+      }
+      if (enabled(properties.IsTestingPlatformApplication)) targets.push({ framework, targetPath: properties.TargetPath });
+      else if (enabled(properties.IsTestProject)) targets.push({ framework });
     }
-    const targetPath = enabled(properties.IsTestingPlatformApplication) ? properties.TargetPath : null;
-    platformTargets.set(file, { targetPath, assets: properties.ProjectAssetsFile, stamp: await stamp(file, properties.ProjectAssetsFile) });
-    return targetPath;
+    if (!targets.some((target) => target.targetPath)) targets.length = 0;
+    platformTargets.set(file, { targets, assets: properties.ProjectAssetsFile, stamp: await stamp(file, properties.ProjectAssetsFile) });
+    return targets;
   }
   async function runTestingPlatformTask({ ws, run: run2, target, file, folder, dotnet, key, test, methods: methods2, append, startCli }) {
     const { action, token } = run2;
     let directory, code = 1;
-    try {
-      const targetPath = await testingPlatformTarget(run2, dotnet, file, folder, append);
-      if (run2.cancelled) return;
-      if (!targetPath) {
-        startCli();
-        run2.cli = true;
-        return;
-      }
-      await capture(run2, dotnet, folder, ["build", file, "--nologo"], append, { echo: true });
-      if (run2.cancelled) return;
+    async function runTarget({ framework, targetPath }, selected) {
+      if (!targetPath) throw Error("This target framework uses VSTest. Run its tests with dotnet test.");
       const common = { dotnet, targetPath, output: append, started: (child) => {
         run2.child = child;
         if (run2.cancelled) terminate(child);
       } };
-      let tests;
-      if (methods2) tests = selectTestingPlatformNodes(await runTestingPlatform({ ...common, method: "testing/discoverTests" }), methods2);
-      else if (test) tests = [platformNodes.get(key)?.get(test)].filter(Boolean);
-      if (tests && !tests.length) throw Error("No matching test ran.");
-      if (run2.cancelled) return;
-      const args = action === "coverage" ? coverageArguments(targetPath, directory = mkdtempSync(path14.join(os5.tmpdir(), "orca-mtp-"))) : [];
+      let tests = selected && [selected];
+      if (methods2) {
+        tests = selectTestingPlatformNodes(await runTestingPlatform({ ...common, method: "testing/discoverTests" }), methods2);
+        if (!tests.length || run2.cancelled) return [];
+      }
+      const args = directory ? coverageArguments(targetPath, path14.join(directory, framework || "")) : [];
       const attached = action === "debugTest" ? async (pid) => {
+        if (framework) append("Debugging the " + framework + " build.\n");
         const stop = await attachTest(ws, target, pid);
         if (run2.cancelled) await stop();
         else run2.stopDebugger = stop;
       } : void 0;
-      const nodes = await runTestingPlatform({
+      return runTestingPlatform({
         ...common,
         args,
         attached,
         tests,
         method: action === "discover" ? "testing/discoverTests" : "testing/runTests"
       });
-      const known = platformNodes.get(key) || /* @__PURE__ */ new Map();
-      for (const node of nodes) {
-        const identity = Object.fromEntries(Object.entries(node).filter(([name]) => ["uid", "display-name", "node-type"].includes(name) || name.startsWith("location.")));
-        known.set(testingPlatformRow(node).name, { ...identity, "execution-state": "discovered" });
+    }
+    try {
+      if (!(await testingPlatformTargets(run2, dotnet, file, folder, append)).length) {
+        if (run2.cancelled) return;
+        startCli();
+        run2.cli = true;
+        return;
+      }
+      if (run2.cancelled) return;
+      await capture(run2, dotnet, folder, ["build", file, "--nologo"], append, { echo: true });
+      if (run2.cancelled) return;
+      let targets = await testingPlatformTargets(run2, dotnet, file, folder, append);
+      const selected = test && platformNodes.get(key)?.get(test);
+      if (test) targets = targets.filter(({ framework }) => selected && framework === selected.framework);
+      if (action === "coverage") directory = mkdtempSync(path14.join(os5.tmpdir(), "orca-mtp-"));
+      const known = action === "discover" ? /* @__PURE__ */ new Map() : platformNodes.get(key) || /* @__PURE__ */ new Map();
+      const rows = [];
+      let completed = 0, failed = false;
+      for (const { framework, targetPath } of targets) {
+        if (run2.cancelled) break;
+        try {
+          const nodes = await runTarget({ framework, targetPath }, selected?.node);
+          completed++;
+          for (const node of nodes) {
+            const identity = Object.fromEntries(Object.entries(node).filter(([name]) => ["uid", "display-name", "node-type"].includes(name) || name.startsWith("location.")));
+            known.set(testingPlatformId(node, framework), { framework, node: { ...identity, "execution-state": "discovered" } });
+            rows.push(testingPlatformRow(node, framework));
+          }
+          if (action === "debugTest" && nodes.length) break;
+        } catch (error) {
+          failed = true;
+          if (!run2.cancelled) append("\n" + (framework ? framework + ": " : "") + error.message + "\n");
+          if (action === "debugTest") break;
+        }
       }
       platformNodes.set(key, known);
       if (action === "discover") {
-        run2.tests = nodes.map((node) => ({ name: testingPlatformRow(node).name })).sort((a, b) => a.name.localeCompare(b.name));
-        discoveries.set(key, new Set(run2.tests.map((row) => row.name)));
-        code = 0;
+        run2.tests = rows.map(({ id, name, framework }) => ({ id, name, ...framework ? { framework } : {} })).sort((a, b) => a.name.localeCompare(b.name));
+        discoveries.set(key, new Set(run2.tests.map((row) => row.id)));
+        code = failed ? 1 : 0;
         return;
       }
-      run2.tests = nodes.map(testingPlatformRow);
+      run2.tests = rows;
       recordResults(ws, target, key, run2.tests);
-      if ((test || methods2) && !run2.tests.length) throw Error("No matching test ran.");
-      if (action === "coverage" && !run2.cancelled) {
+      if ((test || methods2) && !rows.length && !failed) throw Error("No matching test ran.");
+      if (action === "coverage" && completed && !run2.cancelled) {
         const files = await readCoverage(directory, ws.root, target, (await indexFor(ws).read()).projects);
         if (coverage.get(ws.id)?.token === token && !run2.cancelled) {
           coverage.set(ws.id, { token, files });
           coverageChanged(ws);
         }
       }
-      code = run2.tests.some((row) => ["Failed", "Error", "Timeout", "Aborted"].includes(row.outcome)) ? 1 : 0;
+      code = failed || rows.some((row) => ["Failed", "Error", "Timeout", "Aborted"].includes(row.outcome)) ? 1 : 0;
     } catch (error) {
       if (!run2.cancelled) append("\n" + error.message);
     } finally {
@@ -8803,7 +8837,7 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
           }
           if (action === "discover" && code === 0 && !run2.cancelled) {
             discoveries.set(key, seen);
-            run2.tests = [...seen].sort().map((name) => ({ name }));
+            run2.tests = [...seen].sort().map((name) => ({ id: name, name }));
           }
         } catch (e) {
           append(e.message);
@@ -8851,9 +8885,9 @@ function projectTasks({ register, workspace, explorers, indexFor, openFile, onRe
     if (run2?.token !== token || (await workspace()).id !== run2.workspaceId) throw Error("Test run changed.");
     return run2.tests.slice(offset, offset + 10);
   });
-  register("openTestFailure", async ({ workspaceId, project, name }) => {
+  register("openTestFailure", async ({ workspaceId, project, test }) => {
     const ws = await workspace();
-    const source = failures.get(JSON.stringify([ws.id, project, name]));
+    const source = failures.get(JSON.stringify([ws.id, project, test]));
     if (ws.id !== workspaceId || !source) throw Error("No current failure location for this test.");
     await resolveFile(ws.root, source.rel, /\.cs$/i);
     const start = { line: source.line, character: 0 };
